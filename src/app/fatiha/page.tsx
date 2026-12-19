@@ -1,28 +1,35 @@
 "use client";
+// Live Al-Fatiha teacher: follows the reciter word by word (Follower ported from the Tajweed project + Chrome live
+// speech recognition), measures madd lengths live from the microphone, and corrects each ayah the moment it ends.
 import Link from "next/link";
-import { useRef, useState } from "react";
-import { AYAT, LEGEND, SPECIAL } from "@/data/fatiha";
+import { useEffect, useRef, useState } from "react";
+import { AYAT, LEGEND, SPECIAL, type Word } from "@/data/fatiha";
 import { audioUrl } from "@/data/lessons";
-import { analyse, recordUtterance, speech, type Metrics } from "@/lib/audio";
+import { analyse, openMic, FRAME_MS, type Frame, type Metrics } from "@/lib/audio";
+import { Follower } from "@/lib/recitation-follow";
 import { useLang } from "@/lib/i18n";
 import { award } from "@/lib/progress";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import Celebration from "@/components/Celebration";
 import { Icon } from "@/components/Icons";
 
-const TEMPO = { slow: 0.6, medium: 0.45, fast: 0.33 } as const;
-type Tempo = keyof typeof TEMPO;
+const UNIT = 0.42; // seconds per harakah (count) at a calm murattal pace
+type WState = "pending" | "ok" | "skipped" | "unclear";
 type Check = { ok: boolean; warn?: boolean; label: string; detail: string };
-type Result = { a: number; missed: Set<number>; heard: boolean; checks: Check[]; score: number; arid: number; m: Metrics };
+type Result = { a: number; checks: Check[]; score: number; arid: number; m: Metrics };
+type Toast = { id: number; ok: boolean; text: string };
 
-const norm = (s: string) => s.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u08D3-\u08FF\u0640]/g, "").replace(/[ٱأإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/\s+/g, "").trim();
-function lev(a: string, b: string) {
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-  return d[a.length][b.length];
-}
-const similar = (x: string, y: string) => x === y || (x.length > 2 && y.length > 2 && (y.includes(x) || x.includes(y))) || 1 - lev(x, y) / Math.max(x.length, y.length) >= 0.7;
+// Flat word list (without ayah-number markers) with ayah index and madd expectations
+const WORDS: (Word & { a: number; last: boolean; madd: number[] | null })[] = AYAT.flatMap((ws, a) => {
+  const real = ws.filter((w) => !w.end);
+  return real.map((w, i) => {
+    const cls = w.segs.map((s) => s.c).join(" ");
+    const last = i === real.length - 1;
+    const madd = cls.includes("tj-madd-nec") ? [6] : cls.includes("tj-madd-conn") ? [4, 5] : cls.includes("tj-madd-sep") && last ? [2, 4, 6] : cls.includes("tj-madd-normal") ? [2] : null;
+    return { ...w, a, last, madd };
+  });
+});
+const STARTS = AYAT.map((_, a) => WORDS.findIndex((w) => w.a === a));
 const syllables = (s: string) => (s.match(/[\u064B-\u0650\u0652\u06E1]/g) ?? []).length;
 
 export default function Fatiha() {
@@ -30,15 +37,25 @@ export default function Fatiha() {
   const ar = lang === "ar";
   const [perm, setPerm] = useState<PermState>("ask");
   const [ready, setReady] = useState(false);
-  const [tempo, setTempo] = useState<Tempo>("medium");
-  const [active, setActive] = useState<number | null>(null);
-  const [phase, setPhase] = useState<"idle" | "listen" | "busy">("idle");
+  const [srOk, setSrOk] = useState(true);
+  const [live, setLive] = useState(false);
+  const [states, setStates] = useState<WState[]>(() => WORDS.map(() => "pending"));
+  const [pos, setPos] = useState(-1);
   const [level, setLevel] = useState<number[]>([]);
+  const [hold, setHold] = useState(0);
+  const [holdTarget, setHoldTarget] = useState<number[] | null>(null);
   const [results, setResults] = useState<Record<number, Result>>({});
+  const [toasts, setToasts] = useState<Toast[]>([]);
   const [coach, setCoach] = useState<{ text: string; ai: boolean } | null>(null);
   const [celebrate, setCelebrate] = useState<{ stars: number; score: number } | null>(null);
-  const stopFlag = useRef({ stop: false });
-  const unit = TEMPO[tempo];
+  const eng = useRef<{ stop: () => void } | null>(null);
+  useEffect(() => () => eng.current?.stop(), []);
+
+  const toast = (ok: boolean, text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts((t) => [{ id, ok, text }, ...t].slice(0, 3));
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000);
+  };
 
   async function allow() {
     setPerm("waiting");
@@ -46,161 +63,206 @@ export default function Fatiha() {
     catch { setPerm("denied"); }
   }
 
-  function evaluate(a: number, m: Metrics, heardText: string, srOk: boolean): Result {
-    const words = AYAT[a].filter((w) => !w.end);
-    const heard = heardText.split(/\s+/).map(norm).filter(Boolean);
-    const missed = new Set<number>();
-    if (srOk && heard.length) words.forEach((w, i) => { if (!heard.some((h) => similar(norm(w.plain), h))) missed.add(i); });
+  function evaluate(a: number, frames: Frame[], noise: number, st: WState[]): Result {
+    const m = analyse(frames, noise, UNIT);
+    const idx = WORDS.map((w, i) => (w.a === a ? i : -1)).filter((i) => i >= 0);
+    const missed = idx.filter((i) => st[i] === "skipped" || st[i] === "pending" || st[i] === "unclear");
     const checks: Check[] = [];
-    if (srOk) checks.push({ ok: missed.size === 0, label: ar ? "الكلمات" : "Words", detail: missed.size === 0 ? (ar ? "سُمعت كل الكلمات" : "Every word heard clearly") : (ar ? `${missed.size} كلمة فائتة أو غير واضحة` : `${missed.size} word${missed.size > 1 ? "s" : ""} missed or unclear (in red)`) });
+    checks.push({ ok: missed.length === 0, label: ar ? "الكلمات" : "Words", detail: missed.length === 0 ? (ar ? "كل الكلمات صحيحة وواضحة" : "Every word clear and in order") : (ar ? `فاتت أو لم تتضح: ${missed.map((i) => WORDS[i].plain).join("، ")}` : `Missed or unclear: ${missed.map((i) => WORDS[i].plain).join(" · ")}`) });
     const c = m.endCounts, near = [2, 4, 6].reduce((x, y) => (Math.abs(y - c) < Math.abs(x - c) ? y : x));
     const endOk = c >= 1.4 && Math.abs(c - near) <= 0.8;
-    checks.push({ ok: endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop", detail: c < 1.4 ? (ar ? `قطعت المد (${c.toFixed(1)}). امدد حرف المد قبل الوقف ٢ أو ٤ أو ٦ حركات.` : `Cut short (${c.toFixed(1)} counts). Hold the madd before the stop for 2, 4 or 6.`) : endOk ? (ar ? `${c.toFixed(1)} حركات ≈ ${near} ✓` : `${c.toFixed(1)} counts ≈ ${near} ✓`) : (ar ? `${c.toFixed(1)} حركات، بين الأطوال. اختر ٢ أو ٤ أو ٦.` : `${c.toFixed(1)} counts, in between. Pick 2, 4 or 6 and keep it.`) });
+    checks.push({ ok: endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop", detail: c < 1.4 ? (ar ? `قصير (${c.toFixed(1)}). امدد قبل الوقف ٢ أو ٤ أو ٦ حركات.` : `Too short (${c.toFixed(1)} counts). Hold it 2, 4 or 6 before stopping.`) : endOk ? `${c.toFixed(1)} ≈ ${near} ✓` : (ar ? `${c.toFixed(1)}: بين الأطوال. اختر ٢ أو ٤ أو ٦.` : `${c.toFixed(1)} counts, in between. Choose 2, 4 or 6.`) });
     const sp = SPECIAL[a];
-    if (sp?.kind === "lazim") { const v = m.innerCounts; checks.push({ ok: v >= 5, label: ar ? "المدّ اللازم في ٱلضَّآلِّينَ" : "Necessary madd in ٱلضَّآلِّينَ", detail: v >= 5 ? (ar ? `${v.toFixed(1)} حركات ✓ (المطلوب ٦)` : `${v.toFixed(1)} counts ✓ (needs 6)`) : (ar ? `${v.toFixed(1)} حركات فقط. يجب مدّها ست حركات كاملة.` : `Only ${v.toFixed(1)} counts. It must be held a full 6.`) }); }
-    if (sp?.kind === "tabii") { const v = m.firstCounts; const ok = v >= 1.3 && v <= 3.2; checks.push({ ok, warn: !ok, label: ar ? "المدّ الطبيعي في مَٰلِكِ" : "Natural madd in مَٰلِكِ", detail: ok ? (ar ? `≈ ${v.toFixed(1)} حركات ✓` : `≈ ${v.toFixed(1)} counts ✓`) : v > 3.2 ? (ar ? `≈ ${v.toFixed(1)}، أطول من اللازم. المد الطبيعي حركتان.` : `≈ ${v.toFixed(1)}, too long. Natural madd is 2 counts.`) : (ar ? "قصير جدًا. امدد الألف حركتين." : "Too short. Stretch the alif for 2 counts.") }); }
-    const minDur = syllables(words.map((w) => w.plain).join(" ")) * 0.17 * (unit / 0.45);
-    const paceOk = m.durSec >= minDur;
-    checks.push({ ok: paceOk, warn: !paceOk, label: ar ? "سرعة التلاوة" : "Pace", detail: paceOk ? (ar ? "سرعة مناسبة للترتيل" : "Good, calm tartil pace") : (ar ? "سريع جدًا. تمهّل وأعطِ كل حرف حقه." : "Too fast. Slow down and give every letter its right.") });
-    if (m.longestPauseMs > 700 && a !== 6) checks.push({ ok: false, warn: true, label: ar ? "وقفة في وسط الآية" : "Pause mid-ayah", detail: ar ? "توقفت في وسط الآية. حاول قراءتها بنفس واحد." : "You stopped in the middle. Try the ayah in one breath." });
-    const wordScore = srOk && words.length ? 1 - missed.size / words.length : 0.8;
-    const other = checks.filter((x) => x.label !== (ar ? "الكلمات" : "Words"));
-    const score = Math.round(100 * (0.5 * wordScore + 0.5 * (other.filter((x) => x.ok).length / Math.max(other.length, 1))));
-    return { a, missed, heard: heard.length > 0, checks, score, arid: endOk ? near : 0, m };
+    if (sp?.kind === "lazim") { const v = m.innerCounts; checks.push({ ok: v >= 5, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)", detail: v >= 5 ? `${v.toFixed(1)} ✓` : (ar ? `${v.toFixed(1)} فقط في ٱلضَّآلِّينَ. يجب ست حركات.` : `Only ${v.toFixed(1)} counts in ٱلضَّآلِّينَ. It must be 6.`) }); }
+    if (sp?.kind === "tabii") { const v = m.firstCounts; const ok = v >= 1.3 && v <= 3.2; checks.push({ ok, warn: !ok, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: ok ? `≈ ${v.toFixed(1)} ✓` : v > 3.2 ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "قصير في مَٰلِكِ." : "Too short in مَٰلِكِ.") }); }
+    const minDur = syllables(idx.map((i) => WORDS[i].plain).join(" ")) * 0.16;
+    if (m.durSec < minDur) checks.push({ ok: false, warn: true, label: ar ? "السرعة" : "Pace", detail: ar ? "سريع جدًا، تمهّل وأعطِ كل حرف حقه." : "Too fast. Slow down and give each letter its due." });
+    if (m.longestPauseMs > 900 && a !== 6) checks.push({ ok: false, warn: true, label: ar ? "وقفة في الوسط" : "Pause mid-ayah", detail: ar ? "حاول قراءة الآية بنفَس واحد." : "Try the ayah in one breath." });
+    const wordScore = 1 - missed.length / idx.length;
+    const other = checks.slice(1);
+    const score = Math.round(100 * (0.55 * wordScore + 0.45 * (other.filter((x) => x.ok).length / Math.max(other.length, 1))));
+    return { a, checks, score, arid: endOk ? near : 0, m };
   }
 
-  async function start(from = 0) {
-    stopFlag.current = { stop: false };
-    setCoach(null); setCelebrate(null);
-    const all: Record<number, Result> = from === 0 ? {} : { ...results };
-    if (from === 0) setResults({});
-    for (let a = from; a < 7 && !stopFlag.current.stop; a++) {
-      setActive(a); setPhase("listen"); setLevel([]);
-      const sr = speech(); sr?.start();
-      const { frames, noise } = await recordUtterance({ silenceMs: 1200, signal: stopFlag.current, onLevel: (r) => setLevel((p) => [...p.slice(-47), r]) });
-      setPhase("busy");
-      const text = sr ? await sr.stop() : "";
-      if (frames.length < 15) { if (stopFlag.current.stop) break; a--; continue; }
-      const r = evaluate(a, analyse(frames, noise, unit), text, !!sr);
-      all[a] = r; setResults({ ...all });
+  async function start() {
+    const W = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
+    const SR = W.SpeechRecognition ?? W.webkitSpeechRecognition;
+    if (!SR) { setSrOk(false); return; }
+    setStates(WORDS.map(() => "pending")); setPos(-1); setResults({}); setCoach(null); setCelebrate(null); setToasts([]);
+    const mic = await openMic();
+    const follower = new Follower(WORDS.map((w) => w.plain), { rewind: true, hint: 0, ayahStarts: STARTS });
+    let st: WState[] = WORDS.map(() => "pending"), p = -1, active = true, lastMove = performance.now();
+    const ayahFrames: Frame[][] = AYAT.map(() => []);
+    const done: Record<number, Result> = {};
+    let noise = 0, nN = 0, seg: Frame[] = [], quiet = 0, voicedRun = 0, holdMs = 0, miss = 0, ema = 0;
+    const t0 = performance.now();
+
+    const commit = (a: number) => {
+      if (done[a] || !ayahFrames[a].length) return;
+      const r = evaluate(a, ayahFrames[a], noise / Math.max(nN, 1), st);
+      done[a] = r; setResults({ ...done });
+      const bad = r.checks.find((c) => !c.ok);
+      toast(!bad, bad ? `${ar ? "الآية" : "Ayah"} ${a + 1}: ${bad.detail}` : `${ar ? "الآية" : "Ayah"} ${a + 1}: ${ar ? "ممتاز! ما شاء الله" : "excellent, ma sha Allah!"}`);
+      if (a === 6 || Object.keys(done).length === 7) finish();
+    };
+    const move = (np: number) => {
+      if (np < 0 || np === p) return;
+      const next = [...st];
+      if (np > p) { for (let i = Math.max(0, p + 1); i < np; i++) if (next[i] !== "ok") next[i] = "skipped"; }
+      else for (let i = np + 1; i < next.length; i++) next[i] = "pending";
+      next[np] = "ok";
+      const skippedNow = np > p + 1 ? WORDS.slice(p + 1, np).map((w) => w.plain) : [];
+      if (skippedNow.length && skippedNow.length <= 4) toast(false, ar ? `فاتتك: ${skippedNow.join(" ")}` : `You skipped: ${skippedNow.join(" ")}`);
+      const prevAyah = p >= 0 ? WORDS[p].a : -1;
+      st = next; p = np; lastMove = performance.now(); setStates(next); setPos(np);
+      if (prevAyah >= 0 && WORDS[np].a > prevAyah) for (let a = prevAyah; a < WORDS[np].a; a++) commit(a);
+    };
+
+    const rec = new SR();
+    rec.lang = "ar-SA"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
+    rec.onresult = (e) => { for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; move(follower.hear(r[0].transcript, r.isFinal)); } };
+    rec.onend = () => { if (active) try { rec.start(); } catch {} };
+    rec.onerror = () => {};
+    rec.start();
+
+    const iv = setInterval(() => {
+      const f = mic.sample(), el = performance.now() - t0;
+      if (el < 600) { noise += f.rms; nN++; return; }
+      const thr = Math.max((noise / Math.max(nN, 1)) * 2.5, 0.01);
+      const loud = f.rms > thr;
+      setLevel((l) => [...l.slice(-39), f.rms]);
+      if (loud) { seg.push(f); quiet = 0; voicedRun += FRAME_MS; }
+      else if (seg.length) { quiet += FRAME_MS; seg.push(f); }
+      // live madd counter: length of the current steady vowel
+      ema = ema ? ema * 0.8 + f.rms * 0.2 : f.rms;
+      const steady = loud && Math.abs(f.rms - ema) / ema < 0.35 && f.zcr < 0.16;
+      if (steady) { holdMs += FRAME_MS; miss = 0; } else if (++miss > 3) {
+        if (holdMs / 1000 / UNIT >= 1.2) judgeHold(holdMs / 1000 / UNIT);
+        holdMs = 0;
+      }
+      const counts = holdMs / 1000 / UNIT;
+      setHold(counts >= 0.8 ? counts : 0);
+      const w = WORDS[p + 1]?.madd ? WORDS[p + 1] : WORDS[p]?.madd ? WORDS[p] : null;
+      setHoldTarget(w?.madd ?? null);
+      // unclear word: speaking for a while but the tracker hasn't moved
+      if (loud && performance.now() - lastMove > 3500 && p + 1 < WORDS.length && st[p + 1] === "pending") {
+        st = [...st]; st[p + 1] = "unclear"; setStates(st); lastMove = performance.now();
+        toast(false, ar ? `لم أسمع «${WORDS[p + 1].plain}» بوضوح، أعدها` : `I couldn't catch «${WORDS[p + 1].plain}» clearly. Say it again.`);
+      }
+      // segment ends after a pause: assign its audio to the ayah being recited
+      if (seg.length && quiet >= 650) {
+        if (voicedRun >= 300 && p >= 0) {
+          const a = WORDS[p].a;
+          if (ayahFrames[a].length) ayahFrames[a].push(...Array(20).fill({ rms: 0, zcr: 0, centroid: 0 }));
+          ayahFrames[a].push(...seg.slice(0, seg.length - Math.floor(quiet / FRAME_MS) + 3));
+          if (WORDS[p].last) commit(a);
+        }
+        seg = []; quiet = 0; voicedRun = 0;
+      }
+    }, FRAME_MS);
+
+    function judgeHold(c: number) {
+      const w = WORDS[p + 1]?.madd ? WORDS[p + 1] : WORDS[p]?.madd ? WORDS[p] : null;
+      if (!w?.madd) return;
+      const t = w.madd;
+      if (t[0] === 6 && c < 5) toast(false, ar ? `«${w.plain}»: مددت ${c.toFixed(1)}، المطلوب ٦ حركات` : `«${w.plain}»: you held ${c.toFixed(1)}, it needs 6 counts`);
+      else if (t[0] === 6) toast(true, ar ? `مدّ لازم ممتاز: ${c.toFixed(1)} حركات` : `Perfect necessary madd: ${c.toFixed(1)} counts`);
+      else if (t.length === 1 && t[0] === 2 && c > 3.4) toast(false, ar ? `«${w.plain}»: مدّ طبيعي، حركتان فقط` : `«${w.plain}»: natural madd is only 2 counts`);
     }
-    setPhase("idle"); setActive(null);
-    const done = Object.values(all);
-    if (done.length === 7) finish(done);
+
+    function finish() {
+      if (!active) return;
+      active = false; clearInterval(iv); mic.close(); try { rec.stop(); } catch {}
+      setLive(false); summarize(done);
+    }
+    eng.current = { stop: () => { if (!active) return; const last = p >= 0 ? WORDS[p].a : -1; if (last >= 0) commit(last); finish(); } };
+    setLive(true);
   }
 
-  async function finish(done: Result[]) {
-    const score = Math.round(done.reduce((s, r) => s + r.score, 0) / 7);
+  async function summarize(done: Record<number, Result>) {
+    const all = Object.values(done);
+    if (!all.length) return;
+    const score = Math.round(all.reduce((s, r) => s + r.score, 0) / 7);
     const stars = score >= 85 ? 3 : score >= 65 ? 2 : 1;
-    award("fatiha", stars);
-    setCelebrate({ stars, score });
-    const arids = done.map((r) => r.arid).filter(Boolean);
+    award("fatiha", stars); setCelebrate({ stars, score });
+    const arids = all.map((r) => r.arid).filter(Boolean);
     const consistent = new Set(arids).size <= 1;
-    const report = done.map((r) => ({ ayah: r.a + 1, missedWords: [...r.missed].map((i) => AYAT[r.a].filter((w) => !w.end)[i].plain), issues: r.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.detail}`) }));
-    const fallback = ar ? `نتيجتك ${score}٪. ${consistent ? "مدودك العارضة متسقة، أحسنت." : "اجعل طول المد العارض واحدًا في كل الآيات."} ركّز على الآيات ذات العلامات الحمراء.` : `You scored ${score}%. ${consistent ? "Your stopping madds were consistent, well done." : "Keep the madd at each stop the same length in every ayah (all 2, all 4 or all 6)."} Focus on the ayat marked in red.`;
+    const perAyah = all.map((r) => ({ ayah: r.a + 1, score: r.score, issues: r.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.detail}`) }));
+    const fallback = ar ? `نتيجتك ${score}٪. ${consistent ? "مدودك عند الوقف متسقة، أحسنت." : "اجعل طول المد عند كل وقف واحدًا."}` : `You scored ${score}%. ${consistent ? "Your stopping madds were consistent, well done." : "Keep the madd at every stop the same length (all 2, all 4 or all 6)."} Work on the ayat marked in red.`;
     try {
-      const res = await fetch("/api/feedback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lang, rule: "full recitation of Surah Al-Fatiha", title: "Al-Fatiha tajweed check", ayah: "Al-Fatiha 1:1-7", target: "madd ʿāriḍ 2/4/6 consistent at every stop, madd lāzim 6 in ٱلضَّآلِّينَ, natural madd 2", measured: { overallScore: score, stopMaddConsistent: consistent, stopMaddLengths: done.map((r) => +r.m.endCounts.toFixed(1)), perAyah: report }, missed: report.flatMap((r) => r.missedWords), stars }) });
-      const j = await res.json();
-      setCoach(res.ok && j.feedback ? { text: j.feedback, ai: true } : { text: fallback, ai: false });
+      const res = await fetch("/api/feedback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ lang, rule: "live recitation of Surah Al-Fatiha", title: "Al-Fatiha tajweed check", ayah: "Al-Fatiha 1:1-7", target: "every word clear; madd ʿāriḍ 2/4/6 consistent at each stop; madd lāzim 6 in ٱلضَّآلِّينَ; natural madd 2", measured: { overallScore: score, ayatChecked: all.length, stopMaddConsistent: consistent, perAyah }, missed: [], stars }) });
+      const j = await res.json(); setCoach(res.ok && j.feedback ? { text: j.feedback, ai: true } : { text: fallback, ai: false });
     } catch { setCoach({ text: fallback, ai: false }); }
   }
 
-  const listening = phase !== "idle";
-  const overall = Object.values(results);
+  const next = WORDS[pos + 1];
+  const reached = Object.values(results);
+  const tgt = holdTarget ? Math.max(...holdTarget) : 6;
 
   return (
-    <div className="pt-5">
+    <div className="pt-5 pb-40">
       <Link href="/" className="text-sm font-bold text-lilac hover:text-sun">← {ar ? "العودة" : "Back"}</Link>
       <section className="hero mt-3 p-6" style={{ ["--h" as string]: "#f5a524", ["--lip" as string]: "#9a5a00" }}>
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-          <div className="grid h-16 w-16 shrink-0 place-items-center rounded-3xl bg-white/20"><Icon name="sparkle" className="h-9 w-9" /></div>
-          <div className="flex-1">
-            <h1 className="text-3xl font-extrabold">{ar ? "معلّم الفاتحة الذكي" : "Al-Fatiha AI teacher"}</h1>
-            <p className="text-white/90">{ar ? "اقرأ آية آية وقف بعد كل آية. يستمع جود ويصحّح: الكلمات، المد عند الوقف واتساقه، المد اللازم، المد الطبيعي، السرعة والوقفات." : "Recite ayah by ayah, pausing after each. Jawd listens and corrects: words, the madd at each stop and its consistency, the 6-count madd, natural madd, pace and pauses."}</p>
-          </div>
-        </div>
+        <span className="rounded-full bg-white/25 px-3 py-0.5 text-xs font-extrabold">{ar ? "مباشر · ذكاء اصطناعي" : "LIVE · AI"}</span>
+        <h1 className="mt-1 text-3xl font-extrabold sm:text-4xl">{ar ? "معلّم الفاتحة المباشر" : "Live Al-Fatiha teacher"}</h1>
+        <ol className="mt-3 grid gap-2 font-bold sm:grid-cols-3">
+          {(ar ? ["اضغط «ابدأ» واقرأ الفاتحة كالمعتاد", "جود يتابعك كلمة بكلمة ويعدّ مدودك مباشرة", "عند كل وقف يصحّح الآية فورًا"] : ["Press Start and recite normally", "Jawd follows you word by word and counts your madd live", "At each stop it corrects that ayah instantly"]).map((s, i) => (
+            <li key={s} className="flex items-center gap-2 rounded-2xl bg-white/15 p-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white text-lg font-extrabold text-[#9a5a00]">{i + 1}</span>{s}</li>
+          ))}
+        </ol>
       </section>
 
-      {!ready ? (
-        <div className="glass mt-5"><PermissionGate kind="mic" state={perm} onAllow={allow} /></div>
-      ) : (
-        <>
-          <div className="glass mt-5 flex flex-wrap items-center justify-between gap-3 p-4">
-            <div className="flex items-center gap-2 text-sm font-bold">
-              <span className="text-lilac">{ar ? "طول الحركة:" : "Count speed:"}</span>
-              {(Object.keys(TEMPO) as Tempo[]).map((k) => (
-                <button key={k} disabled={listening} onClick={() => setTempo(k)} className={`rounded-full px-3 py-1.5 ${tempo === k ? "bg-sun text-night" : "bg-white/10"}`}>{ar ? { slow: "بطيء", medium: "متوسط", fast: "سريع" }[k] : k[0].toUpperCase() + k.slice(1)}</button>
-              ))}
-            </div>
-            {listening ? (
-              <button onClick={() => (stopFlag.current.stop = true)} className="btn btn-pink"><span className="h-4 w-4 rounded bg-white" />{ar ? "إيقاف" : "Stop"}</button>
-            ) : (
-              <button onClick={() => start(0)} className="btn btn-sun text-lg"><Icon name="mic" className="h-6 w-6" />{overall.length ? (ar ? "ابدأ من جديد" : "Start again") : (ar ? "ابدأ التلاوة" : "Start reciting")}</button>
-            )}
-          </div>
-          {listening && (
-            <div className="mt-3 flex items-center justify-center gap-3 font-bold">
-              <span className="rounded-full bg-pink px-3 py-1 text-sm">● {phase === "busy" ? (ar ? "جارٍ التحليل…" : "Checking…") : (ar ? `الآية ${active! + 1}: أستمع…` : `Ayah ${active! + 1}: listening…`)}</span>
-              <div className="flex h-10 items-center gap-[3px]" aria-hidden>
-                {Array.from({ length: 48 }).map((_, i) => { const v = level[i - (48 - level.length)] ?? 0; return <span key={i} className="w-1 rounded-full bg-sun" style={{ height: `${Math.max(3, Math.min(40, v * 700))}px`, opacity: v ? 1 : 0.25 }} />; })}
-              </div>
-            </div>
-          )}
-        </>
-      )}
+      {!ready ? <div className="glass mt-5"><PermissionGate kind="mic" state={perm} onAllow={allow} /></div>
+        : !srOk && <p className="glass mt-5 p-4 text-center font-bold text-sun">{ar ? "المتابعة المباشرة تحتاج متصفح Chrome." : "Live follow-along needs Google Chrome."}</p>}
 
       {/* Mushaf */}
       <section className="relative mt-5 rounded-[2rem] border-[6px] border-double border-sun/70 bg-[#1b0a52]/90 p-5 shadow-[0_10px_0_#0b022a,inset_0_0_60px_#7c3aed40] sm:p-8">
-        {["top-2 start-2", "top-2 end-2", "bottom-2 start-2", "bottom-2 end-2"].map((p) => <Icon key={p} name="sparkle" className={`absolute ${p} h-6 w-6 text-sun/80`} />)}
-        <div className="mx-auto mb-5 max-w-sm rounded-full border-2 border-sun/60 bg-gradient-to-r from-sun/10 via-sun/25 to-sun/10 py-1 text-center">
-          <span className="quran text-3xl text-sun">سُورَةُ ٱلْفَاتِحَةِ</span>
-        </div>
-        <div className="quran text-center text-[1.9rem] leading-[2.6] sm:text-[2.3rem]" dir="rtl">
-          {AYAT.map((words, a) => {
+        {["top-2 start-2", "top-2 end-2", "bottom-2 start-2", "bottom-2 end-2"].map((c) => <Icon key={c} name="sparkle" className={`absolute ${c} h-6 w-6 text-sun/80`} />)}
+        <div className="mx-auto mb-5 max-w-sm rounded-full border-2 border-sun/60 bg-gradient-to-r from-sun/10 via-sun/25 to-sun/10 py-1 text-center"><span className="quran text-3xl text-sun">سُورَةُ ٱلْفَاتِحَةِ</span></div>
+        <div className="quran text-center text-[1.9rem] leading-[2.7] sm:text-[2.4rem]" dir="rtl">
+          {AYAT.map((ws, a) => {
             const r = results[a];
-            let wi = -1;
             return (
-              <span key={a} className={`rounded-2xl px-1 transition ${active === a ? "bg-sun/20 shadow-[0_0_0_2px_#ffc83d80]" : ""}`}>
-                {words.map((w) => {
+              <span key={a}>
+                {ws.map((w) => {
                   if (w.end) return (
                     <button key={w.key} onClick={() => new Audio(audioUrl(`1:${a + 1}`)).play().catch(() => {})} title={ar ? "استمع للحصري" : "Listen (Al-Husary)"}
-                      className={`mx-1 inline-grid h-11 w-11 place-items-center rounded-full border-2 align-middle text-xl ${r ? (r.score >= 80 ? "border-mint bg-mint/20 text-mint" : r.score >= 55 ? "border-sun bg-sun/20 text-sun" : "border-pink bg-pink/20 text-pink") : "border-sun/60 text-sun"}`}>{w.plain}</button>
+                      className={`mx-1 inline-grid h-11 w-11 place-items-center rounded-full border-2 align-middle text-xl transition ${r ? (r.score >= 80 ? "border-mint bg-mint/25 text-mint" : r.score >= 55 ? "border-sun bg-sun/25 text-sun" : "border-pink bg-pink/25 text-pink") : "border-sun/60 text-sun"}`}>{w.plain}</button>
                   );
-                  wi++;
-                  const miss = r?.missed.has(wi);
-                  return (
-                    <span key={w.key} className={`rounded-lg ${miss ? "bg-pink/25 underline decoration-pink decoration-wavy decoration-2 underline-offset-[14px]" : r ? "underline decoration-mint/50 decoration-2 underline-offset-[14px]" : ""}`}>
-                      {w.segs.map((s, i) => <span key={i} className={s.c}>{s.t}</span>)}{" "}
-                    </span>
-                  );
-                })}
+                  const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && i === pos + 1;
+                  const cls = cur ? "bg-sun/25 shadow-[0_0_0_2px_#ffc83d] bob" : s === "ok" ? "drop-shadow-[0_0_8px_#3ee0a180]" : s === "skipped" ? "bg-pink/25 underline decoration-pink decoration-wavy decoration-2 underline-offset-[14px]" : s === "unclear" ? "bg-sun/20 underline decoration-sun decoration-dotted decoration-2 underline-offset-[14px]" : live ? "opacity-55" : "";
+                  return <span key={w.key} className={`inline-block rounded-xl px-1 transition duration-300 ${cls}`}>{w.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>)}</span>;
+                }).reduce<React.ReactNode[]>((acc, el, k) => (k ? [...acc, " ", el] : [el]), [])}{" "}
               </span>
             );
           })}
         </div>
         <div className="mt-5 flex flex-wrap justify-center gap-2 text-sm font-bold">
           {LEGEND.map((x) => <span key={x.c} className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1"><span className={`${x.c} text-lg`}>●</span>{ar ? x.ar : x.en}</span>)}
+          <span className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1"><span className="h-3 w-5 rounded bg-pink/60" />{ar ? "فاتت" : "Skipped"}</span>
+          <span className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1"><span className="h-3 w-5 rounded bg-sun/50" />{ar ? "غير واضحة" : "Unclear"}</span>
         </div>
       </section>
 
-      {/* Per-ayah report */}
-      {overall.length > 0 && (
+      {/* Live toasts */}
+      <div className="pointer-events-none fixed end-4 top-20 z-40 grid w-[min(92vw,360px)] gap-2">
+        {toasts.map((t) => (
+          <div key={t.id} className={`pop flex items-start gap-2 rounded-2xl p-3 font-bold shadow-[0_5px_0_rgba(0,0,0,.3)] ${t.ok ? "bg-mint text-night" : "bg-white text-night"}`}>
+            <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${t.ok ? "bg-night text-mint" : "bg-pink text-white"}`}><Icon name={t.ok ? "check" : "x"} className="h-4 w-4" /></span>{t.text}
+          </div>
+        ))}
+      </div>
+
+      {/* Per-ayah corrections */}
+      {reached.length > 0 && (
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
-          {overall.sort((x, y) => x.a - y.a).map((r) => (
-            <div key={r.a} className="glass p-4">
-              <div className="flex items-center justify-between">
-                <span className="font-extrabold">{ar ? `الآية ${r.a + 1}` : `Ayah ${r.a + 1}`}</span>
-                <span className={`rounded-full px-3 py-0.5 text-sm font-extrabold ${r.score >= 80 ? "bg-mint text-night" : r.score >= 55 ? "bg-sun text-night" : "bg-pink text-white"}`}>{r.score}%</span>
-              </div>
-              <ul className="mt-2 grid gap-1.5">
-                {r.checks.map((c) => (
-                  <li key={c.label} className="flex gap-2 text-sm">
-                    <span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md ${c.ok ? "bg-mint text-night" : c.warn ? "bg-sun text-night" : "bg-pink text-white"}`}><Icon name={c.ok ? "check" : "x"} className="h-3.5 w-3.5" /></span>
-                    <span><b>{c.label}:</b> {c.detail}</span>
-                  </li>
-                ))}
-              </ul>
-              {!listening && r.score < 80 && <button onClick={() => start(r.a)} className="mt-3 text-sm font-bold text-sun hover:underline">↻ {ar ? "أعد من هذه الآية" : "Redo from this ayah"}</button>}
+          {reached.sort((x, y) => x.a - y.a).map((r) => (
+            <div key={r.a} className="glass pop p-4">
+              <div className="flex items-center justify-between"><span className="font-extrabold">{ar ? `الآية ${r.a + 1}` : `Ayah ${r.a + 1}`}</span>
+                <span className={`rounded-full px-3 py-0.5 text-sm font-extrabold ${r.score >= 80 ? "bg-mint text-night" : r.score >= 55 ? "bg-sun text-night" : "bg-pink text-white"}`}>{r.score}%</span></div>
+              <ul className="mt-2 grid gap-1.5">{r.checks.map((c) => (
+                <li key={c.label} className="flex gap-2 text-sm"><span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md ${c.ok ? "bg-mint text-night" : c.warn ? "bg-sun text-night" : "bg-pink text-white"}`}><Icon name={c.ok ? "check" : "x"} className="h-3.5 w-3.5" /></span><span><b>{c.label}:</b> {c.detail}</span></li>
+              ))}</ul>
             </div>
           ))}
         </div>
@@ -211,13 +273,43 @@ export default function Fatiha() {
           <p className="mt-2">{coach.text}</p>
         </div>
       )}
-      <p className="mt-6 text-center text-sm text-lilac">{ar ? "فحص الكلمات يعمل في متصفح كروم. جود للتدرّب، وتأكّد دائمًا مع معلّم مُجاز." : "Word checking works in Chrome. Jawd is for practice; always confirm with a qualified teacher."}</p>
+
+      {/* Live dock */}
+      {ready && srOk && (
+        <div className="fixed inset-x-0 bottom-16 z-30 px-4 md:bottom-4">
+          <div className="glass mx-auto flex max-w-3xl items-center gap-4 bg-[#1b0a52]/95 p-3 sm:p-4">
+            {live ? (
+              <button onClick={() => eng.current?.stop()} aria-label="Stop" className="relative grid h-16 w-16 shrink-0 place-items-center rounded-full bg-pink shadow-[0_5px_0_#b81d66]">
+                <span className="absolute inset-0 animate-ping rounded-full bg-pink/40" /><span className="relative h-6 w-6 rounded-md bg-white" />
+              </button>
+            ) : (
+              <button onClick={start} className="btn btn-sun shrink-0 text-lg"><Icon name="mic" className="h-6 w-6" />{reached.length ? (ar ? "مرة أخرى" : "Again") : (ar ? "ابدأ" : "Start")}</button>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="text-xs font-bold text-lilac">{live ? (ar ? "الكلمة التالية" : "Next word") : (ar ? "جاهز عندما تكون جاهزًا" : "Ready when you are")}</div>
+              <div className="quran truncate text-3xl leading-tight text-white">{live && next ? next.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>) : "بِسۡمِ ٱللَّهِ"}</div>
+              <div className="mt-1 flex h-6 items-center gap-[2px]" aria-hidden>{Array.from({ length: 40 }).map((_, k) => { const v = level[k - (40 - level.length)] ?? 0; return <span key={k} className="w-1 rounded-full bg-sun" style={{ height: `${Math.max(2, Math.min(24, v * 500))}px`, opacity: live ? 1 : 0.3 }} />; })}</div>
+            </div>
+            <div className="relative grid h-20 w-20 shrink-0 place-items-center" title={ar ? "عدّاد المد" : "Madd counter"}>
+              <svg viewBox="0 0 80 80" className="absolute inset-0 -rotate-90"><circle cx="40" cy="40" r="34" fill="none" stroke="#ffffff20" strokeWidth="8" />
+                <circle cx="40" cy="40" r="34" fill="none" stroke={holdTarget && hold >= Math.min(...holdTarget) - 0.5 ? "#3ee0a1" : "#ffc83d"} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${Math.min(1, hold / tgt) * 213} 213`} /></svg>
+              <div className="text-center leading-none"><div className="text-2xl font-extrabold">{hold ? hold.toFixed(1) : "0"}</div><div className="text-[10px] font-bold text-lilac">{holdTarget ? `/${holdTarget.join("·")}` : ar ? "حركات" : "counts"}</div></div>
+            </div>
+          </div>
+        </div>
+      )}
       {celebrate && (
-        <Celebration stars={celebrate.stars} onRetry={() => { setCelebrate(null); start(0); }}
-          rows={[{ label: ar ? "النتيجة" : "Score", value: `${celebrate.score}%` }, { label: "XP", value: `+${celebrate.stars * 10 + 5}` }, { label: ar ? "الآيات" : "Ayat", value: "7/7" }]}>
-          <button onClick={() => setCelebrate(null)} className="btn btn-glass mt-4 w-full">{ar ? "عرض التقرير المفصّل" : "See the detailed report"}</button>
+        <Celebration stars={celebrate.stars} onRetry={() => { setCelebrate(null); start(); }}
+          rows={[{ label: ar ? "النتيجة" : "Score", value: `${celebrate.score}%` }, { label: ar ? "الآيات" : "Ayat checked", value: `${reached.length}/7` }, { label: "XP", value: `+${celebrate.stars * 10 + 5}` }]}>
+          <button onClick={() => setCelebrate(null)} className="btn btn-glass mt-4 w-full">{ar ? "عرض التصحيح المفصّل" : "See the detailed corrections"}</button>
         </Celebration>
       )}
     </div>
   );
 }
+
+type SpeechRec = {
+  lang: string; continuous: boolean; interimResults: boolean; maxAlternatives: number; start(): void; stop(): void;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null; onerror: (() => void) | null;
+};

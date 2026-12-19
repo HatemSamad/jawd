@@ -116,7 +116,7 @@ export default function MirrorPage() {
             setHint({ text: ar ? "٢) الآن ضمّ شفتيك بصمت!" : "2) Now round your lips silently!" });
             if (roundLoud > 300) { tries++; st = 0; voicedMs = 0; setStep(0); setHint({ bad: true, text: ar ? "سمعنا صوتًا أثناء الضم. هذا رَوْم أو ضمة، والإشمام بلا صوت. حاول مجددًا." : "We heard sound while you rounded. That's like a damma (rawm). Ishmam is silent. Try again." }); }
             else if (roundQuiet >= l!.holdMs) { st = 2; since = now; voicedMs = 0; setStep(2); }
-            else if (now - since > 2200) { tries++; st = 0; voicedMs = 0; setStep(0); setHint({ bad: true, text: ar ? "نسيت ضمّ الشفتين بعد «تَأْمَـ». حاول مجددًا." : "You forgot the silent lip rounding after \"ta'ma\". Try again." }); }
+            else if (now - since > 3000) { tries++; st = 0; voicedMs = 0; setStep(0); setHint({ bad: true, text: ar ? "نسيت ضمّ الشفتين بعد «تَأْمَـ». حاول مجددًا." : "You forgot the silent lip rounding after \"ta'ma\". Try again." }); }
           } else if (st === 2) {
             setHint({ text: ar ? "٣) أكمل «نَّا»" : "3) Finish with \"nnaa\"" });
             if (voicedMs > 200) { finish((now - liveStart) / 1000); return; }
@@ -173,14 +173,27 @@ export default function MirrorPage() {
                 </div>
               )}
             </div>
-            {isIshmam && (
-              <div className="mt-4 grid grid-cols-3 gap-2">
-                {steps.map((s, i) => (
-                  <div key={s} className={`rounded-2xl p-3 text-center font-extrabold transition ${step > i ? "bg-mint text-night" : step === i ? "bg-sun text-night glow" : "bg-white/10 text-lilac"}`}>
-                    <div className="text-xs opacity-80">{i + 1}</div>{s}{step > i && " ✓"}
-                  </div>
-                ))}
+            {isIshmam ? (
+              <div className="glass mt-4 p-4 text-center">
+                <div className="text-sm font-extrabold text-lilac">{ar ? "قلها مرة واحدة متصلة:" : "Say it in one smooth go:"}</div>
+                <div className="quran mt-1 flex items-center justify-center gap-1 text-5xl leading-[1.8]" dir="rtl">
+                  {["تَأْمَـ", "", "ـنَّا"].map((t, k) => (
+                    <span key={k} className={`rounded-2xl px-3 transition ${step > k ? "bg-mint/30 text-mint" : step === k ? "bg-sun text-night bob" : "text-white/50"}`}>
+                      {k === 1 ? <span className="font-sans text-2xl font-extrabold">{steps[1]} ◯</span> : t}
+                    </span>
+                  ))}
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-xs font-bold text-lilac">
+                  <span>{ar ? "١. بصوت" : "1. Out loud"}</span><span>{ar ? "٢. شفتان مضمومتان بلا صوت" : "2. Lips round, NO sound"}</span><span>{ar ? "٣. بصوت" : "3. Out loud"}</span>
+                </div>
               </div>
+            ) : (
+              <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {(ar ? ["ضع وجهك أمام الكاميرا", "أرخِ فمك ثانية", "قلّد الفم المتحرك", "ثبّت حتى يمتلئ الشريط الأخضر"] : ["Face the camera", "Relax for a second", "Copy the moving mouth", "Hold until the green bar fills"]).map((t, i) => {
+                  const on = phase === "calib" ? i === 1 : phase === "live" ? (hold > 0.05 ? i === 3 : i === 2) : i === 0;
+                  return <li key={t} className={`flex items-center gap-2 rounded-2xl p-2.5 text-sm font-bold transition ${on ? "bg-sun text-night" : "bg-white/10 text-lilac"}`}><span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${on ? "bg-night text-sun" : "bg-white/15"}`}>{i + 1}</span>{t}</li>;
+                })}
+              </ol>
             )}
           </div>
           <div className="grid content-start gap-4">
