@@ -127,12 +127,12 @@ export default function Fatiha() {
     // so only lengths that are CLEARLY wrong are marked. Madd ʿāriḍ at the stop may be 2, 4 or 6: any of them is right.
     const c = m.endCounts, near = [2, 4, 6].reduce((x, y) => (Math.abs(y - c) < Math.abs(x - c) ? y : x));
     const measured = c > 0;
-    const endOk = !measured || (c >= 1.1 && c <= 7.8); // 2, 4 and 6 are all right; past ~7.8 counts (with ±1 count of mic noise) is clearly over 6
-    const endSoft = measured && endOk && c > 6.8;
+    const endOk = !measured || (c >= 1.1 && c <= 8.5); // 2, 4 and 6 are all right; past ~7.8 counts (with ±1 count of mic noise) is clearly over 6
+    const endSoft = measured && endOk && c > 7.3;
     checks.push({ ok: endOk, warn: !endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop",
       detail: !measured ? (ar ? "لم أقِس المدّ هنا بوضوح" : "Couldn't measure this one clearly")
         : c < 1.1 ? (ar ? `لم تمدّ قبل الوقف (≈ ${c.toFixed(1)}). امدد ٢ أو ٤ أو ٦ حركات.` : `Not stretched before the stop (≈ ${c.toFixed(1)}). Hold it 2, 4 or 6 counts.`)
-        : c > 7.8 ? (ar ? `طويل جدًا (≈ ${c.toFixed(1)}). أقصاه ٦ حركات.` : `Much too long (≈ ${c.toFixed(1)}). The most is 6 counts.`)
+        : c > 8.5 ? (ar ? `طويل جدًا (≈ ${c.toFixed(1)}). أقصاه ٦ حركات.` : `Much too long (≈ ${c.toFixed(1)}). The most is 6 counts.`)
         : endSoft ? (ar ? `≈ ${c.toFixed(1)}: طويل قليلًا. أقصاه ٦ حركات.` : `≈ ${c.toFixed(1)}: a little long. 6 counts is the most.`) : (ar ? `≈ ${near} حركات ✓` : `≈ ${near} counts ✓`) });
     if (endSoft) checks[checks.length - 1].warn = true;
     const lastI = idx[idx.length - 1];
@@ -145,19 +145,19 @@ export default function Fatiha() {
         detail: v === 0 ? (ar ? "لم أقِسه بوضوح" : "Couldn't measure it clearly") : clearlyShort ? (ar ? `≈ ${v.toFixed(1)} فقط. يجب ست حركات.` : `Only ≈ ${v.toFixed(1)} counts. It must be 6.`) : v < 5 ? (ar ? `≈ ${v.toFixed(1)}، جيد. اجعله ستًّا كاملة.` : `≈ ${v.toFixed(1)}, good. Aim for a full 6.`) : `≈ ${v.toFixed(1)} ✓` });
     }
     if (sp?.kind === "tabii") {
-      const v = m.firstCounts, tooLong = v >= 4.2, soft = !tooLong && v >= 3.4;
+      const v = m.firstCounts, tooLong = v >= 4.8, soft = !tooLong && v >= 3.8;
       if (tooLong) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${v.toFixed(1)}.` : `The natural madd in مَٰلِكِ is just 2 counts; yours was about ${v.toFixed(1)}.` };
       checks.push({ ok: !tooLong, warn: tooLong || soft, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: tooLong ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : soft ? (ar ? `≈ ${v.toFixed(1)}: قصّره قليلًا، حركتان فقط.` : `≈ ${v.toFixed(1)}: a touch long, keep it to 2.`) : (ar ? "حركتان ✓" : "2 counts ✓") });
     }
     // Every other madd inside an ayah of Al-Fatiha is a natural madd (2 counts). A held vowel mid-ayah of 4.5+ counts
     // is a real over-stretch: name the nearest madd word by its position in the ayah.
-    if (!sp && !joined && md.innerFrac >= 0 && m.innerCounts >= 3.6) {
+    if (!sp && !joined && md.innerFrac >= 0 && m.innerCounts >= 4.2) {
       const v = m.innerCounts, cum: number[] = []; let acc = 0;
       syl.forEach((x) => { cum.push((acc + x / 2) / total); acc += x; });
       const cands = idx.map((i, k) => ({ i, k })).filter(({ i }) => WORDS[i].madd?.length === 1 && WORDS[i].madd![0] === 2 && !WORDS[i].last);
       const pick = cands.sort((x, y) => Math.abs(cum[x.k] - md.innerFrac) - Math.abs(cum[y.k] - md.innerFrac))[0];
       if (pick) {
-        const clear = v >= 4.5, w = WORDS[pick.i].plain;
+        const clear = v >= 5.2, w = WORDS[pick.i].plain;
         if (clear && !marks[pick.i]) marks[pick.i] = { kind: "madd", text: ar ? `المدّ الطبيعي في «${w}» حركتان فقط، ومددته ≈ ${v.toFixed(1)}.` : `The natural madd in «${w}» is 2 counts; you held about ${v.toFixed(1)}.` };
         checks.push({ ok: !clear, warn: true, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: clear ? (ar ? `«${w}»: ≈ ${v.toFixed(1)}، أطول من اللازم.` : `«${w}»: ≈ ${v.toFixed(1)} counts, too long (2).`) : (ar ? `«${w}»: ≈ ${v.toFixed(1)}، قصّره قليلًا.` : `«${w}»: ≈ ${v.toFixed(1)}, a touch long. Keep it to 2.`) });
       }

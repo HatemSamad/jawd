@@ -69,10 +69,12 @@ export function maddCounts(frames: Frame[], noise: number, shortSyl: number, lon
     return acc;
   }, []);
   const merged = joined(runs);
-  const endRun = [...merged].reverse().find((x) => x.end >= last - 30 && x.sec >= 0.12) ?? null;
-  const others = merged.filter((x) => x !== endRun);
+  // the stop and the inner madds use the runs as measured; joining pieces is only for the long necessary madd (see late)
+  const endRun = [...runs].reverse().find((x) => x.end >= last - 30 && x.sec >= 0.12) ?? null;
+  const others = runs.filter((x) => x !== endRun);
+  const othersJoined = merged.filter((x) => !endRun || x.end < endRun.start);
   const inner = others.reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
-  const late = others.filter((x) => x.start >= first + (last - first) * 0.45).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
+  const late = othersJoined.filter((x) => x.start >= first + (last - first) * 0.45).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
   const cut = first + Math.floor((last - first) * 0.4);
   // the first word's madd (مَٰلِكِ): a vowel that starts within ~0.6 s of the ayah's first sound
   const firstRun = runs.filter((x) => x.start <= Math.min(cut, first + 30)).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null); // unmerged: the short natural madd must not swallow the next syllable
