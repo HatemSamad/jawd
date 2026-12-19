@@ -207,6 +207,7 @@ export default function Fatiha() {
     const inputs: Record<number, { sim: number[]; joined: boolean }> = {};
     const wordMs = (i: number) => syllables(WORDS[i].plain) * secPerSyl * 1000 + (WORDS[i].madd && !WORDS[i].last ? (Math.min(...WORDS[i].madd!) - 1) * unit * 1000 : 0);
     const ayahFrames: Frame[][] = AYAT.map(() => []);
+    const ayahSegs: { f: Frame[]; t0: number; t1: number }[][] = AYAT.map(() => []);
     const done: Record<number, Result> = {};
     let noise = 0, nN = 0, seg: Frame[] = [], quiet = 0, voicedRun = 0, holdMs = 0, miss = 0, ema = 0, lastPitch = 0, cHold = 0;
     const t0 = performance.now();
@@ -232,6 +233,36 @@ export default function Fatiha() {
       else if (bad) toast(false, `${n}: ${bad.detail}`, undefined, a);
       else toast(true, `${n}: ${ar ? "ممتاز! ما شاء الله" : "excellent, ma sha Allah!"}`);
       if (a === 6 || Object.keys(done).length === 7) finish();
+    };
+    // The tracker jumped over whole ayat (the recogniser lost you for a while): the audio recorded meanwhile was
+    // filed under the first one. Hand its pauses-separated pieces back out to each ayah in order, by length,
+    // so every ayah is still judged on its own recitation.
+    const redistribute = (from: number, to: number) => {
+      const segs = ayahSegs[from].filter((x) => !done[from]);
+      const ays = Array.from({ length: to - from }, (_, k) => from + k).filter((a) => !done[a]);
+      if (ays.length < 2 || !segs.length) return;
+      const w = ays.map((a) => IDX[a].reduce((x, i) => x + syllables(WORDS[i].plain), 0));
+      const W = w.reduce((x, y) => x + y, 0);
+      const pieces: { f: Frame[]; t0: number; t1: number }[] = [...segs];
+      // too few pauses: split the longest pieces until every ayah can get one
+      while (pieces.length < ays.length) {
+        const k = pieces.reduce((m, x, i) => (x.f.length > pieces[m].f.length ? i : m), 0), x = pieces[k], h = Math.floor(x.f.length / 2), tm = (x.t0 + x.t1) / 2;
+        if (h < 4) break;
+        pieces.splice(k, 1, { f: x.f.slice(0, h), t0: x.t0, t1: tm }, { f: x.f.slice(h), t0: tm, t1: x.t1 });
+      }
+      const total = pieces.reduce((x, y) => x + y.f.length, 0);
+      const out: typeof pieces[] = ays.map(() => []);
+      let acc = 0, ai = 0, bound = (w[0] / W) * total;
+      pieces.forEach((x, k) => {
+        const left = pieces.length - k, need = ays.length - ai - (out[ai].length ? 1 : 0);
+        while (ai < ays.length - 1 && out[ai].length && (acc + x.f.length / 2 > bound || left <= need - 1)) { ai++; bound += (w[ai] / W) * total; }
+        out[ai].push(x); acc += x.f.length;
+      });
+      ays.forEach((a, k) => {
+        ayahSegs[a] = out[k]; ayahFrames[a] = [];
+        out[k].forEach((x, j) => { if (j) ayahFrames[a].push(...Array(20).fill({ rms: 0, zcr: 0, centroid: 0 })); ayahFrames[a].push(...x.f); });
+        range[a] = out[k].length ? [out[k][0].t0, out[k][out[k].length - 1].t1] : [Infinity, 0];
+      });
     };
     const move = (np: number) => {
       if (np < 0 || np === p) return;
@@ -259,6 +290,7 @@ export default function Fatiha() {
       if (prevAyah >= 0 && WORDS[np].a > prevAyah && nowT - lastPauseT > 2600) joinedAyah.add(prevAyah);
       shown = np < p ? np : Math.max(shown, np);
       p = np; lastMove = nowT; voicedSince = 0; lostWarned = false; setPos(shown);
+      if (prevAyah >= 0 && WORDS[np].a > prevAyah + 1) redistribute(prevAyah, WORDS[np].a);
       if (prevAyah >= 0 && WORDS[np].a > prevAyah) for (let a = prevAyah; a < WORDS[np].a; a++) commit(a);
     };
 
@@ -269,16 +301,18 @@ export default function Fatiha() {
       if (np <= p) return np;
       const curA = p >= 0 ? WORDS[p].a : 0;
       const lastOfCur = IDX[curA][IDX[curA].length - 1];
-      if (!final) np = Math.min(np, p + (useDG ? 2 : 1)); // Deepgram does not autocomplete, so it may lead a little
+      const lead = np - p;
+      // A big lead means the tracker re-locked on several agreeing words (you really are further on):
+      // follow it, ayah boundaries included, staying a word behind its leading edge on interim guesses.
+      if (lead >= 3) return final ? np : np - 1;
+      // A small lead may be Chrome autocompleting ahead: one word at a time inside the ayah.
+      if (!final) np = Math.min(np, p + (useDG ? 2 : 1));
       if (WORDS[np].a > curA) {
-        const nowT = performance.now();
         const atEnd = p >= lastOfCur;
-        const paused = lastPauseT > lastMove;
-        const carriedOn = voicedSince > wordMs(p) + 1500;
+        const paused = lastPauseT > lastMove - 300;
+        const carriedOn = voicedSince > wordMs(p) + 900;
         if (!atEnd && !final) return Math.min(np, lastOfCur);
         if (atEnd && !final && !paused && !carriedOn) return p;
-        if (nowT - lastMove < 250) return p;
-        np = Math.min(np, IDX[WORDS[np].a][0] + (final ? 1 : 0));
       }
       return np;
     };
@@ -365,6 +399,7 @@ export default function Fatiha() {
           const a = WORDS[Math.max(p, shown, 0)].a;
           if (ayahFrames[a].length) ayahFrames[a].push(...Array(20).fill({ rms: 0, zcr: 0, centroid: 0 }));
           ayahFrames[a].push(...seg.slice(0, seg.length - Math.floor(quiet / FRAME_MS) + 3));
+          ayahSegs[a].push({ f: seg.slice(0, seg.length - Math.floor(quiet / FRAME_MS) + 3), t0: segStart - 0.15, t1: (performance.now() - tRec0) / 1000 - quiet / 1000 + 0.35 });
           range[a] = [Math.min(range[a][0], segStart - 0.15), Math.max(range[a][1], (performance.now() - tRec0) / 1000 - quiet / 1000 + 0.35)];
           if (p >= 0 && WORDS[p].last && WORDS[p].a === a) commit(a);
           else pending = { a, at: now + 1100 }; // give the recogniser a moment to deliver the last words
