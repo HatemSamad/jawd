@@ -7,6 +7,7 @@ import { AYAT, LEGEND, SPECIAL, type Word } from "@/data/fatiha";
 import { audioUrl } from "@/data/lessons";
 import { analyse, openMic, FRAME_MS, type Frame, type Metrics } from "@/lib/audio";
 import { Follower } from "@/lib/recitation-follow";
+import { alignAyah, heardWords, keysFor, verdicts, type Verdict } from "@/lib/fatiha-judge";
 import { useLang } from "@/lib/i18n";
 import { alreadyGranted } from "@/lib/perm";
 import { award } from "@/lib/progress";
@@ -18,7 +19,7 @@ import { Icon } from "@/components/Icons";
 
 const UNIT = 0.42; // seconds per harakah (count) at a calm murattal pace
 type WState = "pending" | "ok" | "skipped" | "unclear";
-type Check = { ok: boolean; warn?: boolean; label: string; detail: string };
+type Check = { ok: boolean; warn?: boolean; tip?: boolean; label: string; detail: string };
 type Result = { a: number; checks: Check[]; score: number; arid: number; m: Metrics };
 type Toast = { id: number; ok: boolean; text: string };
 
@@ -33,7 +34,9 @@ const WORDS: (Word & { a: number; last: boolean; madd: number[] | null })[] = AY
   });
 });
 const STARTS = AYAT.map((_, a) => WORDS.findIndex((w) => w.a === a));
-const syllables = (s: string) => (s.match(/[\u064B-\u0650\u0652\u06E1]/g) ?? []).length;
+const syllables = (s: string) => Math.max(1, (s.match(/[\u064B-\u0650]/g) ?? []).length);
+const EXP = AYAT.map((ws) => keysFor(ws.filter((w) => !w.end).map((w) => w.plain)));
+const IDX = AYAT.map((_, a) => WORDS.map((w, i) => (w.a === a ? i : -1)).filter((i) => i >= 0));
 
 export default function Fatiha() {
   const { lang } = useLang();
@@ -73,12 +76,17 @@ export default function Fatiha() {
     catch { setPerm("denied"); }
   }
 
-  function evaluate(a: number, frames: Frame[], noise: number, st: WState[]): Result {
+  function evaluate(a: number, frames: Frame[], noise: number, sim: number[], alts: Set<string>, secPerSyl: number, joined: boolean): Result & { v: Verdict[] } {
     const m = analyse(frames, noise, UNIT);
-    const idx = WORDS.map((w, i) => (w.a === a ? i : -1)).filter((i) => i >= 0);
-    const missed = idx.filter((i) => st[i] === "skipped" || st[i] === "pending" || st[i] === "unclear");
+    const idx = IDX[a];
+    const syl = idx.map((i) => syllables(WORDS[i].plain)), total = syl.reduce((x, y) => x + y, 0);
+    const v = verdicts(EXP[a], sim, alts, m.voicedSec, total * secPerSyl, (run) => run.reduce((x, k) => x + syl[k], 0) / total);
+    const skipped = idx.filter((_, k) => v[k] === "skipped"), unclear = idx.filter((_, k) => v[k] === "unclear");
+    const names = (l: number[]) => l.map((i) => WORDS[i].plain).join(ar ? "، " : " · ");
     const checks: Check[] = [];
-    checks.push({ ok: missed.length === 0, label: ar ? "الكلمات" : "Words", detail: missed.length === 0 ? (ar ? "كل الكلمات صحيحة وواضحة" : "Every word clear and in order") : (ar ? `فاتت أو لم تتضح: ${missed.map((i) => WORDS[i].plain).join("، ")}` : `Missed or unclear: ${missed.map((i) => WORDS[i].plain).join(" · ")}`) });
+    checks.push(skipped.length ? { ok: false, label: ar ? "الكلمات" : "Words", detail: ar ? `تركتَ: ${names(skipped)}${unclear.length ? `، ولم تتضح: ${names(unclear)}` : ""}` : `You left out: ${names(skipped)}${unclear.length ? `. Not clear: ${names(unclear)}` : ""}` }
+      : unclear.length ? { ok: false, warn: true, label: ar ? "الكلمات" : "Words", detail: ar ? `لم أسمع بوضوح: ${names(unclear)}. أعطِ كل حرف حقه.` : `I couldn't hear clearly: ${names(unclear)}. Pronounce every letter fully.` }
+      : { ok: true, label: ar ? "الكلمات" : "Words", detail: ar ? "كل الكلمات صحيحة وواضحة" : "Every word clear and in order" });
     const c = m.endCounts, near = [2, 4, 6].reduce((x, y) => (Math.abs(y - c) < Math.abs(x - c) ? y : x));
     const endOk = c >= 1.4 && Math.abs(c - near) <= 0.8;
     checks.push({ ok: endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop", detail: c < 1.4 ? (ar ? `قصير (${c.toFixed(1)}). امدد قبل الوقف ٢ أو ٤ أو ٦ حركات.` : `Too short (${c.toFixed(1)} counts). Hold it 2, 4 or 6 before stopping.`) : endOk ? `${c.toFixed(1)} ≈ ${near} ✓` : (ar ? `${c.toFixed(1)}: بين الأطوال. اختر ٢ أو ٤ أو ٦.` : `${c.toFixed(1)} counts, in between. Choose 2, 4 or 6.`) });
@@ -90,10 +98,11 @@ export default function Fatiha() {
     const minDur = syllables(idx.map((i) => WORDS[i].plain).join(" ")) * 0.16;
     if (m.durSec < minDur) checks.push({ ok: false, warn: true, label: ar ? "السرعة" : "Pace", detail: ar ? "سريع جدًا، تمهّل وأعطِ كل حرف حقه." : "Too fast. Slow down and give each letter its due." });
     if (m.longestPauseMs > 900 && a !== 6) checks.push({ ok: false, warn: true, label: ar ? "وقفة في الوسط" : "Pause mid-ayah", detail: ar ? "حاول قراءة الآية بنفَس واحد." : "Try the ayah in one breath." });
-    const wordScore = 1 - missed.length / idx.length;
-    const other = checks.slice(1);
+    if (joined) checks.push({ ok: false, warn: true, tip: true, label: ar ? "الوقف على رأس الآية" : "Stop at the ayah end", detail: ar ? "وصلتَ هذه الآية بما بعدها. السنّة الوقوف على رأس كل آية." : "You joined this ayah to the next. The Sunnah is to stop at the end of every ayah." });
+    const wordScore = (v.filter((x) => x === "ok").length + 0.5 * unclear.length) / idx.length;
+    const other = checks.slice(1).filter((x) => !x.tip);
     const score = Math.round(100 * (0.55 * wordScore + 0.45 * (other.filter((x) => x.ok).length / Math.max(other.length, 1))));
-    return { a, checks, score, arid: endOk ? near : 0, m };
+    return { a, checks, score, arid: endOk ? near : 0, m, v };
   }
 
   async function start() {
@@ -128,15 +137,28 @@ export default function Fatiha() {
       } catch { setCamOn(false); }
     }
     const follower = new Follower(WORDS.map((w) => w.plain), { rewind: true, hint: 0, ayahStarts: STARTS });
-    let st: WState[] = WORDS.map(() => "pending"), p = -1, active = true, lastMove = performance.now();
+    let st: WState[] = WORDS.map(() => "pending"), p = -1, shown = -1, active = true, lastMove = performance.now();
+    // everything the recogniser heard (one entry per result, interim ones overwritten), for the ayah judge
+    const heardRes: string[] = []; const alts = new Set<string>(); let resBase = 0, cursor = 0;
+    const pace: number[] = []; let secPerSyl = 0.2;
+    let voicedSince = 0, lostWarned = false, lastPauseT = performance.now(), pending: { a: number; at: number } | null = null;
+    const joinedAyah = new Set<number>();
+    const wordMs = (i: number) => syllables(WORDS[i].plain) * secPerSyl * 1000 + (WORDS[i].madd && !WORDS[i].last ? (Math.min(...WORDS[i].madd!) - 1) * UNIT * 1000 : 0);
     const ayahFrames: Frame[][] = AYAT.map(() => []);
     const done: Record<number, Result> = {};
     let noise = 0, nN = 0, seg: Frame[] = [], quiet = 0, voicedRun = 0, holdMs = 0, miss = 0, ema = 0;
     const t0 = performance.now();
 
     const commit = (a: number) => {
+      pending = null;
       if (done[a] || !ayahFrames[a].length) return;
-      const r = evaluate(a, ayahFrames[a], noise / Math.max(nN, 1), st);
+      const heard = heardRes.flatMap((t) => heardWords(t ?? ""));
+      const { sim, end } = alignAyah(EXP[a], heard, Math.max(0, cursor - 1));
+      if (sim.some((x) => x > 0)) cursor = Math.max(cursor, end);
+      const r = evaluate(a, ayahFrames[a], noise / Math.max(nN, 1), sim, alts, secPerSyl, joinedAyah.has(a));
+      // learn the reciter's own pace from cleanly recited ayat
+      if (r.v.every((x) => x === "ok") && r.m.voicedSec > 0.5) { pace.push(r.m.voicedSec / IDX[a].reduce((x, i) => x + syllables(WORDS[i].plain), 0)); const srt = [...pace].sort((x, y) => x - y); secPerSyl = Math.min(0.35, Math.max(0.12, srt[Math.floor(srt.length / 2)])); }
+      st = [...st]; IDX[a].forEach((i, k) => (st[i] = r.v[k])); setStates(st);
       done[a] = r; setResults({ ...done });
       const bad = r.checks.find((c) => !c.ok);
       toast(!bad, bad ? `${ar ? "الآية" : "Ayah"} ${a + 1}: ${bad.detail}` : `${ar ? "الآية" : "Ayah"} ${a + 1}: ${ar ? "ممتاز! ما شاء الله" : "excellent, ma sha Allah!"}`);
@@ -144,12 +166,9 @@ export default function Fatiha() {
     };
     const move = (np: number) => {
       if (np < 0 || np === p) return;
-      const next = [...st];
-      if (np > p) { for (let i = Math.max(0, p + 1); i < np; i++) if (next[i] !== "ok") next[i] = "skipped"; }
-      else for (let i = np + 1; i < next.length; i++) next[i] = "pending";
-      next[np] = "ok";
-      const skippedNow = np > p + 1 ? WORDS.slice(p + 1, np).map((w) => w.plain) : [];
-      if (skippedNow.length && skippedNow.length <= 4) toast(false, ar ? `فاتتك: ${skippedNow.join(" ")}` : `You skipped: ${skippedNow.join(" ")}`);
+      // Words the tracker jumped over are NOT called skipped here: the recogniser often drops
+      // words. Each ayah is judged as a whole when it ends (see commit).
+      if (np < p) { st = st.map((x, i) => (i > np && !done[WORDS[i].a] ? "pending" : x)); setStates(st); }
       const prevAyah = p >= 0 ? WORDS[p].a : -1;
       const nowT = performance.now();
       if (np > p) {
@@ -166,14 +185,23 @@ export default function Fatiha() {
           }, 450);
         }
       }
-      st = next; p = np; lastMove = nowT; setStates(next); setPos(np);
+      if (prevAyah >= 0 && WORDS[np].a > prevAyah && nowT - lastPauseT > 2600) joinedAyah.add(prevAyah);
+      shown = np < p ? np : Math.max(shown, np);
+      p = np; lastMove = nowT; voicedSince = 0; lostWarned = false; setPos(shown);
       if (prevAyah >= 0 && WORDS[np].a > prevAyah) for (let a = prevAyah; a < WORDS[np].a; a++) commit(a);
     };
 
     const rec = new SR();
-    rec.lang = "ar-SA"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 1;
-    rec.onresult = (e) => { for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; move(follower.hear(r[0].transcript, r.isFinal)); } };
-    rec.onend = () => { if (active) try { rec.start(); } catch {} };
+    rec.lang = "ar-SA"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
+    rec.onresult = (e) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        heardRes[resBase + i] = r[0].transcript;
+        if (r.isFinal) for (let k = 1; k < r.length; k++) heardWords(r[k].transcript).forEach((w) => alts.add(w));
+        move(follower.hear(r[0].transcript, r.isFinal));
+      }
+    };
+    rec.onend = () => { resBase = heardRes.length; if (active) try { rec.start(); } catch {} };
     rec.onerror = () => {};
     rec.start();
 
@@ -183,8 +211,22 @@ export default function Fatiha() {
       const thr = Math.max((noise / Math.max(nN, 1)) * 2.5, 0.01);
       const loud = f.rms > thr;
       setLevel((l) => [...l.slice(-39), f.rms]);
+      const now = performance.now();
+      if (loud) voicedSince += FRAME_MS;
+      // Smooth follow: between recogniser updates, walk ahead by the reciter's voiced time
+      // (at most two words, never past the end of the ayah being recited)
+      if (loud) {
+        let e = p, budget = voicedSince - 200;
+        const curA = p >= 0 ? (WORDS[p].last ? WORDS[p].a + 1 : WORDS[p].a) : 0;
+        while (e < p + 2 && e + 1 < WORDS.length && WORDS[e + 1].a === curA && budget >= wordMs(e + 1)) { budget -= wordMs(e + 1); e++; }
+        if (e > shown) { shown = e; setPos(e); }
+      }
+      if (loud && !lostWarned && voicedSince > 7000 && p + 1 < WORDS.length) {
+        lostWarned = true;
+        toast(false, ar ? `فقدتُ مكانك. أنا عند «${WORDS[p + 1].plain}»، تابع من هناك.` : `I lost your place. I'm at «${WORDS[p + 1].plain}», carry on from there.`);
+      }
       if (loud) { if (!seg.length) segStart = (performance.now() - tRec0) / 1000; seg.push(f); quiet = 0; voicedRun += FRAME_MS; }
-      else if (seg.length) { quiet += FRAME_MS; seg.push(f); }
+      else if (seg.length) { quiet += FRAME_MS; seg.push(f); if (quiet === 400) lastPauseT = now; }
       // live madd counter: length of the current steady vowel
       ema = ema ? ema * 0.8 + f.rms * 0.2 : f.rms;
       const steady = loud && Math.abs(f.rms - ema) / ema < 0.35 && f.zcr < 0.16;
@@ -196,21 +238,22 @@ export default function Fatiha() {
       setHold(counts >= 0.8 ? counts : 0);
       const w = WORDS[p + 1]?.madd ? WORDS[p + 1] : WORDS[p]?.madd ? WORDS[p] : null;
       setHoldTarget(w?.madd ?? null);
-      // unclear word: speaking for a while but the tracker hasn't moved
-      if (loud && performance.now() - lastMove > 3500 && p + 1 < WORDS.length && st[p + 1] === "pending") {
-        st = [...st]; st[p + 1] = "unclear"; setStates(st); lastMove = performance.now();
-        toast(false, ar ? `لم أسمع «${WORDS[p + 1].plain}» بوضوح، أعدها` : `I couldn't catch «${WORDS[p + 1].plain}» clearly. Say it again.`);
-      }
       // segment ends after a pause: assign its audio to the ayah being recited
       if (seg.length && quiet >= 650) {
-        if (voicedRun >= 300 && p >= 0) {
-          const a = WORDS[p].a;
+        if (voicedRun >= 300) {
+          const a = WORDS[Math.max(p, shown, 0)].a;
           if (ayahFrames[a].length) ayahFrames[a].push(...Array(20).fill({ rms: 0, zcr: 0, centroid: 0 }));
           ayahFrames[a].push(...seg.slice(0, seg.length - Math.floor(quiet / FRAME_MS) + 3));
           range[a] = [Math.min(range[a][0], segStart - 0.15), Math.max(range[a][1], (performance.now() - tRec0) / 1000 - quiet / 1000 + 0.35)];
-          if (WORDS[p].last) commit(a);
+          if (p >= 0 && WORDS[p].last && WORDS[p].a === a) commit(a);
+          else pending = { a, at: now + 1100 }; // give the recogniser a moment to deliver the last words
         }
         seg = []; quiet = 0; voicedRun = 0;
+      }
+      if (pending) {
+        const last = IDX[pending.a][IDX[pending.a].length - 1];
+        if (seg.length && quiet === 0 && voicedRun > 400) pending = null; // they carried on: a pause mid-ayah
+        else if (now >= pending.at && (p >= last - 2 || shown >= last)) commit(pending.a);
       }
     }, FRAME_MS);
 
@@ -291,8 +334,8 @@ export default function Fatiha() {
                     <button key={w.key} onClick={() => new Audio(audioUrl(`1:${a + 1}`)).play().catch(() => {})} title={ar ? "استمع للحصري" : "Listen (Al-Husary)"}
                       className={`mx-1 inline-grid h-11 w-11 place-items-center rounded-full border-2 align-middle text-xl transition ${r ? (r.score >= 80 ? "border-mint bg-mint/25 text-mint" : r.score >= 55 ? "border-sun bg-sun/25 text-sun" : "border-pink bg-pink/25 text-pink") : "border-sun/60 text-sun"}`}>{w.plain}</button>
                   );
-                  const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && i === pos + 1;
-                  const cls = cur ? "bg-sun/25 shadow-[0_0_0_2px_#ffc83d] bob" : s === "ok" ? "drop-shadow-[0_0_8px_#3ee0a180]" : s === "skipped" ? "bg-pink/25 underline decoration-pink decoration-wavy decoration-2 underline-offset-[14px]" : s === "unclear" ? "bg-sun/20 underline decoration-sun decoration-dotted decoration-2 underline-offset-[14px]" : live ? "opacity-55" : "";
+                  const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && i === pos + 1, passed = live && i <= pos;
+                  const cls = cur ? "bg-sun/25 shadow-[0_0_0_2px_#ffc83d] bob" : s === "ok" ? "drop-shadow-[0_0_8px_#3ee0a180]" : s === "skipped" ? "bg-pink/25 underline decoration-pink decoration-wavy decoration-2 underline-offset-[14px]" : s === "unclear" ? "bg-sun/20 underline decoration-sun decoration-dotted decoration-2 underline-offset-[14px]" : passed ? "" : live ? "opacity-45" : "";
                   return <span key={w.key} className={`relative inline-block rounded-xl px-1 transition duration-300 ${cls} ${lips[i] === false ? "ring-2 ring-pink" : ""}`}>{lips[i] !== undefined && <span className={`absolute -top-1 start-0 h-3 w-3 rounded-full ${lips[i] ? "bg-mint" : "bg-pink"}`} title={ar ? "الشفتان" : "Lips"} />}{w.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>)}</span>;
                 }).reduce<React.ReactNode[]>((acc, el, k) => (k ? [...acc, " ", el] : [el]), [])}{" "}
               </span>
