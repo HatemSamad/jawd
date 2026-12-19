@@ -69,7 +69,7 @@ export function maddCounts(frames: Frame[], noise: number, shortSyl: number, lon
   // the reciter's harakah: voiced time outside the long vowels, per short syllable
   const longSec = (endRun?.sec ?? 0) + (longVowels > 1 && inner ? inner.sec : 0);
   const here = (voicedSec - longSec) / Math.max(3, shortSyl - longVowels);
-  const clamped = Math.min(0.55, Math.max(0.17, here));
+  const clamped = Math.min(0.5, Math.max(0.2, here)); // professional reciters: 0.28–0.45 s (data/fatiha-experts.json)
   // several ayat: their median; a single ayah: blend with what we learned before (or the chosen tempo)
   const unit = prevUnits.length ? median([...prevUnits, clamped]) : prior ? (prior + clamped) / 2 : clamped;
   return {
@@ -86,6 +86,6 @@ export function maddCounts(frames: Frame[], noise: number, shortSyl: number, lon
 export const savedUnit = (): number | undefined => {
   if (typeof localStorage === "undefined") return undefined;
   const v = parseFloat(localStorage.getItem("jawd-unit") ?? "");
-  return v >= 0.17 && v <= 0.55 ? v : undefined;
+  return v >= 0.2 && v <= 0.5 ? v : undefined;
 };
-export const saveUnit = (u: number) => { if (u >= 0.17 && u <= 0.55) try { localStorage.setItem("jawd-unit", u.toFixed(3)); } catch {} };
+export const saveUnit = (u: number) => { if (u >= 0.2 && u <= 0.5) try { localStorage.setItem("jawd-unit", u.toFixed(3)); } catch {} };

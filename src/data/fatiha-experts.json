@@ -1,0 +1,22 @@
+{
+ "source": "api.quran.com word timings, Surah Al-Fatiha, 7 reciters with complete word segments",
+ "note": "unitSec = seconds per short syllable (harakah) outside the stop word, per reciter",
+ "reciters": [
+  "Abu Bakr al-Shatri",
+  "Mahmoud Khalil Al-Husary (Muallim)",
+  "Mahmoud Khalil Al-Husary",
+  "Mishari Rashid al-`Afasy",
+  "Mohamed Siddiq al-Minshawi (Murattal)",
+  "Sa`ud ash-Shuraym",
+  "Mohamed al-Tablawi"
+ ],
+ "unitSec": [
+  0.45,
+  0.355,
+  0.324,
+  0.318,
+  0.35,
+  0.284,
+  0.307
+ ]
+}

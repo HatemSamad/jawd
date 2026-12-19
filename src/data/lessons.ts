@@ -18,7 +18,8 @@ export type Level = MirrorLevel | ReciteLevel;
 export const ayah = (ref: string) => (AYAT as Record<string, string>)[ref] ?? "";
 export const audioUrl = (ref: string) => {
   const [s, a] = ref.split(":").map(Number);
-  return `https://everyayah.com/data/Husary_128kbps/${String(s).padStart(3, "0")}${String(a).padStart(3, "0")}.mp3`;
+  // Sheikh Mishary Alafasy everywhere (same reciter as the side-by-side comparison)
+  return `https://verses.quran.com/Alafasy/mp3/${String(s).padStart(3, "0")}${String(a).padStart(3, "0")}.mp3`;
 };
 
 const H = {

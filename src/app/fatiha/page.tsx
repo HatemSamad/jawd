@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { AYAT, LEGEND, SPECIAL, type Word } from "@/data/fatiha";
 import { audioUrl } from "@/data/lessons";
-import { analyse, openMic, FRAME_MS, type Frame, type Metrics } from "@/lib/audio";
-import { Follower } from "@/lib/recitation-follow";
+import { analyse, framesFromSamples, openMic, FRAME_MS, type Frame, type Metrics } from "@/lib/audio";
+import { Follower, findPauses, segmentsFromTimeline, type TimelinePoint } from "@/lib/recitation-follow";
 import { maddCounts, saveUnit, savedUnit } from "@/lib/madd";
 import { alignAyah, heardWords, keysFor, verdicts, type Verdict } from "@/lib/fatiha-judge";
 import { useLang } from "@/lib/i18n";
@@ -18,10 +18,10 @@ import { drawMouth, features, loadFaceLandmarker, resetMouthBox } from "@/lib/fa
 import { Icon } from "@/components/Icons";
 import ALAFASY from "@/data/alafasy-fatiha.json";
 
-const UNIT = 0.42; // seconds per harakah (count) at a calm murattal pace
+const UNIT = 0.32; // seconds per harakah: median of 7 professional reciters (data/fatiha-experts.json), until Jawd learns yours
 type WState = "pending" | "ok" | "skipped" | "unclear";
 type Check = { ok: boolean; warn?: boolean; tip?: boolean; label: string; detail: string };
-type Result = { a: number; checks: Check[]; score: number; arid: number; m: Metrics; marks: Record<number, Mark> };
+type Result = { a: number; checks: Check[]; score: number; arid: number; m: Metrics; marks: Record<number, Mark>; refined?: boolean };
 type Line = { ok: boolean; text: string; w?: number; a?: number };
 type MarkKind = "skip" | "unclear" | "madd" | "lips";
 type Mark = { kind: MarkKind; text: string };
@@ -64,6 +64,7 @@ export default function Fatiha() {
   const [holdTarget, setHoldTarget] = useState<number[] | null>(null);
   const [results, setResults] = useState<Record<number, Result>>({});
   const [line, setLine] = useState<Line | null>(null);
+  const [refining, setRefining] = useState(false);
   const [marks, setMarks] = useState<Record<number, Mark>>({});
   const [sheet, setSheet] = useState<{ w?: number; a?: number } | null>(null);
   const marksRef = useRef<Record<number, Mark>>({});
@@ -182,6 +183,8 @@ export default function Fatiha() {
     const units: number[] = savedUnit() ? [savedUnit()!] : []; let unit = savedUnit() ?? UNIT; // the reciter's own harakah length, learned per ayah
     let voicedSince = 0, lostWarned = false, lastPauseT = performance.now(), pending: { a: number; at: number } | null = null;
     const joinedAyah = new Set<number>();
+    const timeline: TimelinePoint[] = []; // (recording time, word) for the precise second pass
+    const inputs: Record<number, { sim: number[]; joined: boolean }> = {};
     const wordMs = (i: number) => syllables(WORDS[i].plain) * secPerSyl * 1000 + (WORDS[i].madd && !WORDS[i].last ? (Math.min(...WORDS[i].madd!) - 1) * unit * 1000 : 0);
     const ayahFrames: Frame[][] = AYAT.map(() => []);
     const done: Record<number, Result> = {};
@@ -194,6 +197,7 @@ export default function Fatiha() {
       const heard = heardRes.flatMap((t) => heardWords(t ?? ""));
       const { sim, end } = alignAyah(EXP[a], heard, Math.max(0, cursor - 1));
       if (sim.some((x) => x > 0)) cursor = Math.max(cursor, end);
+      inputs[a] = { sim, joined: joinedAyah.has(a) };
       const r = evaluate(a, ayahFrames[a], noise / Math.max(nN, 1), sim, alts, secPerSyl, joinedAyah.has(a), units);
       if (r.unit >= 0.17 && r.unit <= 0.55) { units.push(r.unit); unit = [...units].sort((x, y) => x - y)[Math.floor(units.length / 2)]; }
       // learn the reciter's own pace from cleanly recited ayat
@@ -218,6 +222,7 @@ export default function Fatiha() {
       const nowT = performance.now();
       if (np > p) {
         wordT[np] = (nowT - tRec0) / 1000 - 0.6;
+        timeline.push({ t: (nowT - tRec0) / 1000, w: np });
         const prevT = lastMove;
         if (camOn && /[مب]/.test(WORDS[np].plain)) {
           const w = np;
@@ -318,6 +323,39 @@ export default function Fatiha() {
       else if (t.length === 1 && t[0] === 2 && c > 3.4) toast(false, ar ? `«${w.plain}»: مدّ طبيعي، حركتان فقط` : `«${w.plain}»: natural madd is only 2 counts`, wi);
     }
 
+    // Precise second pass: decode the whole take, cut it into ayat from the word timeline + the real pauses
+    // (segmentsFromTimeline, the Tajweed project's method), and re-measure every ayah on clean audio.
+    async function refine(blob: Blob) {
+      const keys = Object.keys(done).map(Number);
+      if (!keys.length || follower.first < 0) return;
+      setRefining(true);
+      try {
+        const ac = new AudioContext();
+        const audio = await ac.decodeAudioData(await blob.arrayBuffer()); ac.close();
+        const data = audio.getChannelData(0), sr = audio.sampleRate, duration = audio.duration;
+        const fr = framesFromSamples(data, sr);
+        const segs = segmentsFromTimeline({ duration, offsets: STARTS, timeline, first: follower.first, last: follower.last, pauses: findPauses(data, sr, duration, 0.25), lag: "measure" });
+        if (!segs) return;
+        const q = fr.map((f) => f.rms).sort((x, y) => x - y), nz = Math.max(q[Math.floor(q.length * 0.1)] ?? 0, 1e-4);
+        for (const a of keys) {
+          const sg = segs[a];
+          if (!sg || sg.end - sg.start < 0.6 || !inputs[a]) continue;
+          const slice = fr.slice(Math.floor((sg.start * 1000) / FRAME_MS), Math.ceil((sg.end * 1000) / FRAME_MS));
+          const r = evaluate(a, slice, nz, inputs[a].sim, alts, secPerSyl, inputs[a].joined, units);
+          // keep the live verdict when the clean cut found less speech than the live pass did (a bad cut)
+          if (r.m.voicedSec < done[a].m.voicedSec * 0.6) continue;
+          done[a] = { ...r, refined: true };
+        }
+        const lips = Object.fromEntries(Object.entries(marksRef.current).filter(([, m]) => m.kind === "lips"));
+        marksRef.current = lips;
+        Object.values(done).forEach((r) => Object.entries(r.marks).forEach(([i, m]) => mark(+i, m)));
+        setMarks(marksRef.current);
+        st = [...st]; Object.values(done).forEach((r) => { const v = (r as Result & { v?: Verdict[] }).v; if (v) IDX[r.a].forEach((i, k) => (st[i] = v[k])); }); setStates(st);
+        setResults({ ...done });
+      } catch (e) { console.warn("refine failed, keeping live results", e); }
+      finally { setRefining(false); }
+    }
+
     function finish() {
       if (!active) return;
       active = false; clearInterval(iv); camStop(); saveUnit(unit);
@@ -327,11 +365,12 @@ export default function Fatiha() {
           const t: Record<number, UserTake> = {};
           AYAT.forEach((_, a) => { if (range[a][1] > 0) t[a] = { url, start: Math.max(0, range[a][0]), end: range[a][1], times: WORDS.map((w, i) => (w.a === a ? wordT[i] : NaN)).filter((_, i) => WORDS[i].a === a).map((x) => (Number.isFinite(x) ? Math.max(range[a][0], x) : NaN)) }; });
           setTakes(t);
+          refine(new Blob(chunks, { type: recorder!.mimeType || "audio/webm" })).finally(() => summarize(done));
         };
         recorder.stop();
-      }
+      } else summarize(done);
       mic.close(); try { rec.stop(); } catch {}
-      setLive(false); summarize(done);
+      setLive(false);
     }
     eng.current = { stop: () => { if (!active) return; const last = p >= 0 ? WORDS[p].a : -1; if (last >= 0) commit(last); finish(); } };
     setLive(true);
@@ -384,7 +423,7 @@ export default function Fatiha() {
               <span key={a}>
                 {ws.map((w) => {
                   if (w.end) return (
-                    <button key={w.key} onClick={() => (r ? setSheet({ a }) : new Audio(audioUrl(`1:${a + 1}`)).play().catch(() => {}))} title={r ? (ar ? "تفاصيل الآية" : "Ayah details") : (ar ? "استمع للحصري" : "Listen (Al-Husary)")}
+                    <button key={w.key} onClick={() => (r ? setSheet({ a }) : new Audio(audioUrl(`1:${a + 1}`)).play().catch(() => {}))} title={r ? (ar ? "تفاصيل الآية" : "Ayah details") : (ar ? "استمع للعفاسي" : "Listen (Alafasy)")}
                       className={`mx-1 inline-grid h-11 w-11 place-items-center rounded-full border-2 align-middle text-xl transition ${r ? (r.score >= 80 ? "border-mint bg-mint/25 text-mint" : r.score >= 55 ? "border-sun bg-sun/25 text-sun" : "border-pink bg-pink/25 text-pink") : "border-sun/60 text-sun"}`}>{w.plain}</button>
                   );
                   const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && i === pos + 1, passed = live && i <= pos, mk = marks[i];
@@ -409,7 +448,7 @@ export default function Fatiha() {
             <div className="flex flex-wrap items-center gap-4">
               <div className="flex gap-1">{[1, 2, 3].map((k) => <Icon key={k} name="star" className={`h-10 w-10 ${celebrate && k <= celebrate.stars ? "pop text-sun drop-shadow-[0_3px_0_#b8860b]" : "text-white/25"}`} />)}</div>
               <div className="flex-1">
-                <h2 className="text-2xl font-extrabold">{ar ? "مراجعتك" : "Your review"}</h2>
+                <h2 className="text-2xl font-extrabold">{ar ? "مراجعتك" : "Your review"}{refining ? <span className="bob ms-2 rounded-full bg-white/20 px-2 py-0.5 align-middle text-xs">{ar ? "🔬 جارٍ التدقيق…" : "🔬 Refining…"}</span> : reached.some((r) => r.refined) && <span className="ms-2 rounded-full bg-mint px-2 py-0.5 align-middle text-xs text-night" title={ar ? "أُعيد قياس كل آية من تسجيلك الكامل" : "Every ayah re-measured from your full recording"}>{ar ? "🔬 مُدقّق" : "🔬 Refined"}</span>}</h2>
                 <p className="text-sm font-bold text-white/80">{celebrate ? `${ar ? "النتيجة" : "Score"} ${celebrate.score}% · ${reached.length}/7 ${ar ? "آيات" : "ayat"} · +${celebrate.stars * 10 + 5} XP` : ""}</p>
               </div>
               <button onClick={start} className="btn btn-sun"><Icon name="mic" className="h-5 w-5" />{ar ? "اقرأ مرة أخرى" : "Recite again"}</button>

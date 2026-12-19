@@ -1,8 +1,7 @@
 "use client";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { audioUrl, ayah, level, LEVELS, UNITS, type MirrorLevel, type Feature } from "@/data/lessons";
+import { level, LEVELS, UNITS, type MirrorLevel, type Feature } from "@/data/lessons";
 import { drawMouth, failing, features, loadFaceLandmarker, resetMouthBox, type Baseline, type Features } from "@/lib/face";
 import { openMic } from "@/lib/audio";
 import { useLang } from "@/lib/i18n";
@@ -11,17 +10,18 @@ import { award } from "@/lib/progress";
 import Mouth, { type MouthFrame } from "@/components/Mouth";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import Celebration from "@/components/Celebration";
+import { BigButton, Guide, StepBar } from "@/components/KidSteps";
 import { Icon } from "@/components/Icons";
 
 const LABEL: Record<Feature, { en: string; ar: string }> = {
   jawOpen: { en: "Jaw open", ar: "فتح الفك" }, pucker: { en: "Lip rounding", ar: "ضم الشفتين" }, spread: { en: "Lip spread", ar: "بسط الشفتين" },
   lipGap: { en: "Lip gap", ar: "انفراج الشفتين" }, rollLower: { en: "Lower lip in", ar: "الشفة السفلى للداخل" }, tuck: { en: "Lower lip under teeth", ar: "الشفة تحت الأسنان" },
 };
-type Phase = "gate" | "loading" | "calib" | "live" | "done";
+type Phase = "watch" | "gate" | "loading" | "calib" | "live" | "done";
 
 // Ishmam in تَأْمَ۫نَّا (Yusuf 12:11), taught in three separate parts. Alafasy word timings from quran.com.
 const CLIP = "https://verses.quran.com/Alafasy/mp3/012011.mp3";
-const WORD: [number, number] = [5480, 7660], PHRASE: [number, number] = [4130, 7660];
+const WORD: [number, number] = [5480, 7660];
 type Part = { title: string; mode: string; voice: boolean; clip: [number, number]; clipLabel: string; todo: string[]; frames: MouthFrame[] };
 const ishmamParts = (ar: boolean): Part[] => [
   { title: ar ? "المستوى ١: حركة الشفتين بصمت" : "Level 1: the lip movement, silent", mode: ar ? "بلا صوت" : "Silent", voice: false, clip: WORD, clipLabel: ar ? "استمع للكلمة" : "Hear the word",
@@ -46,7 +46,10 @@ export default function MirrorPage() {
   const ar = lang === "ar";
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [phase, setPhase] = useState<Phase>("gate");
+  const [phase, setPhase] = useState<Phase>("watch");
+  const [granted, setGranted] = useState(false);
+  const [ishWatch, setIshWatch] = useState(false);
+  const pausedRef = useRef(false);
   const [perm, setPerm] = useState<PermState>("ask");
   const [feat, setFeat] = useState<Features | null>(null);
   const [hint, setHint] = useState<{ text: string; bad?: boolean }>({ text: "" });
@@ -64,7 +67,7 @@ export default function MirrorPage() {
   useEffect(() => () => streams.current?.stop(), []);
   useEffect(() => {
     if (!l || l.kind !== "mirror") return;
-    alreadyGranted(l.silent || l.hiss ? ["camera", "microphone"] : ["camera"]).then((g) => { if (g) allow(); });
+    alreadyGranted(l.silent || l.hiss ? ["camera", "microphone"] : ["camera"]).then(setGranted);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
   if (!l || l.kind !== "mirror") return <p className="pt-10">Not found</p>;
@@ -144,9 +147,10 @@ export default function MirrorPage() {
             setWrong(null); setFlash(ar ? `أحسنت! المستوى ${ip + 1} ✓` : `Level ${ip + 1} done ✓`); setTimeout(() => setFlash(null), 1500);
             ip++; at = fresh(now); pauseUntil = now + 1600;
             if (ip >= 2) { finish((now - liveStart) / 1000); return true; }
-            setPart(ip); setDemoKey((k) => k + 1); return false;
+            setPart(ip); setDemoKey((k) => k + 1); pausedRef.current = true; setIshWatch(true); return false;
           };
           ps = ps ? ps * 0.6 + f.pucker * 0.4 : f.pucker; // smoothed rounding
+          if (pausedRef.current) { pauseUntil = now + 400; at = fresh(now); } // the level-2 demo screen is showing
           const need = l!.conds[0].min ?? 0.32;
           ok = false;
           if (now >= pauseUntil) {
@@ -215,101 +219,92 @@ export default function MirrorPage() {
     raf = requestAnimationFrame(loop);
   }
 
-  const restart = () => { setPhase("gate"); setPerm("ask"); setFeat(null); };
+  const restart = () => { setPhase("watch"); setPerm("ask"); setFeat(null); setIshWatch(false); pausedRef.current = false; setWrong(null); };
   const P = parts[Math.min(part, 1)];
+  const watching = phase === "watch" || ishWatch;
+  const step: 0 | 1 | 2 = phase === "done" ? 2 : watching ? 0 : 1;
+  const labels: [string, string, string] = ar ? ["شاهد", "جرّب", "النجوم"] : ["Watch", "Try", "Stars"];
+  const guideWatch = isIshmam
+    ? part === 0
+      ? (ar ? "المستوى ١ من ٢: شاهد الفم. ضمّ شفتيك في دائرة صغيرة، بلا أي صوت." : "Level 1 of 2. Watch the mouth: round your lips into a small circle, with no sound at all.")
+      : (ar ? "المستوى ٢ من ٢: اقرأ الكلمة كاملة. بعد الميم مباشرة ضمّ شفتيك لحظة، ثم أكمل." : "Level 2 of 2. Say the whole word. Right after the m, round your lips for a moment, then finish.")
+    : `${ar ? "شاهد الفم ثم قلّده." : "Watch the mouth, then copy it."} ${l.how[lang]}`;
+  const tryGuide = isIshmam ? (part === 0 ? (ar ? "ضمّ شفتيك بصمت حتى يمتلئ الشريط" : "Round your lips silently until the bar fills") : (ar ? "اقرأ «تَأْمَ۫نَّا» مع ضمّة سريعة بعد الميم" : "Say «تَأْمَ۫نَّا» with a quick rounding after the م")) : (ar ? "قلّد الفم وثبّت حتى يمتلئ الشريط" : "Copy the mouth and hold until the bar fills");
+  function ready() {
+    setWrong(null);
+    if (ishWatch) { setIshWatch(false); pausedRef.current = false; return; }
+    if (granted) allow(); else setPhase("gate");
+  }
 
   return (
-    <div className="pt-5">
-      <div className="flex items-center gap-3">
-        <Link href="/" className="grid h-10 w-10 place-items-center rounded-full bg-white/10 hover:bg-white/20" aria-label="Back"><Icon name="x" className="h-5 w-5" /></Link>
-        <div className="h-4 flex-1 overflow-hidden rounded-full bg-white/15"><div className="h-full rounded-full bg-mint shadow-[inset_0_-4px_0_rgba(0,0,0,.15)] transition-[width] duration-150" style={{ width: `${hold * 100}%` }} /></div>
-      </div>
-      <div className="mt-4 flex items-center gap-4">
-        <div className="grid h-16 w-16 place-items-center rounded-2xl text-4xl text-white shadow-[0_5px_0_rgba(0,0,0,.25)]" style={{ background: `linear-gradient(160deg, ${u.color}, ${u.lip})` }}><span className="quran leading-none">{l.icon}</span></div>
-        <div><h1 className="text-2xl font-extrabold sm:text-3xl">{l.title[lang]}</h1><p className="quran text-2xl text-sun">{l.letter}</p></div>
-      </div>
+    <div className="mx-auto max-w-3xl pt-4">
+      <StepBar step={step} labels={labels} />
 
-      {phase === "gate" ? (
-        <div className="glass mt-5"><PermissionGate kind={needMic ? "both" : "camera"} state={perm} onAllow={allow} /></div>
-      ) : (
-        <div className="mt-5 grid gap-5 md:grid-cols-[1.25fr_1fr]">
-          <div>
-            <div className="relative overflow-hidden rounded-[2rem] border-4 bg-night shadow-[0_8px_0_#0b022a]" style={{ aspectRatio: "4 / 3", borderColor: hint.bad ? "#ff4fa0" : hold > 0.05 ? "#3ee0a1" : "#ffc83d" }}>
-              <video ref={video} playsInline muted className="hidden" />
-              <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
-              {phase === "loading" && <div className="absolute inset-0 grid place-items-center text-lg font-bold"><span className="bob">{ar ? "جارٍ تجهيز المرآة…" : "Getting the mirror ready…"}</span></div>}
-              {phase === "calib" && (
-                <div className="absolute inset-x-4 top-4 rounded-2xl bg-night/80 p-3 text-center font-bold">
-                  {ar ? "أرخِ فمك لثانية…" : "Relax your mouth for a second…"}
-                  <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/20"><div className="h-full bg-sun" style={{ width: `${calib * 100}%` }} /></div>
-                </div>
-              )}
-              {phase === "live" && hint.text && (
-                <div className={`absolute inset-x-3 bottom-3 flex items-center gap-2 rounded-2xl p-2.5 font-bold shadow-[0_4px_0_rgba(0,0,0,.25)] ${hint.bad ? "bg-pink text-white" : "bg-white text-night"}`}>
-                  <img src="/logo.png" alt="" className="h-8 w-8 rounded-lg" />{hint.text}
-                </div>
-              )}
-            </div>
-            {isIshmam ? (
-              <div className="glass mt-4 p-4">
-                <div className="grid grid-cols-2 gap-2">
-                  {parts.map((x, k) => (
-                    <div key={k} className={`rounded-2xl p-2 text-center text-xs font-extrabold transition ${phase === "done" || k < part ? "bg-mint text-night" : k === part ? "bg-sun text-night" : "bg-white/10 text-lilac"}`}>
-                      <div className="quran text-2xl leading-tight">{k === 0 ? "◯" : "تَأْمَ۫نَّا"}</div>{k < part ? "✓ " : ""}{x.mode}
-                    </div>
-                  ))}
-                </div>
-                <h2 className="mt-3 text-xl font-extrabold">{P.title}</h2>
-                <div className="quran my-1 text-center text-5xl leading-[1.7]" dir="rtl">
-                  {part === 0 ? <span className="font-sans text-4xl text-sun">◯ 🤫</span> : <span className="text-sun">تَأْمَ۫نَّا</span>}
-                </div>
-                <ol className="grid gap-1.5">{P.todo.map((t, i) => <li key={t} className="flex gap-2 text-sm font-bold"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white/15 text-xs">{i + 1}</span>{t}</li>)}</ol>
-                {flash && <div className="pop mt-3 rounded-2xl bg-mint p-3 text-center font-extrabold text-night">{flash}</div>}
-                {wrong && !flash && (
-                  <div className="pop mt-3 rounded-2xl border-2 border-pink bg-pink/15 p-3">
-                    <div className="flex items-center gap-2 font-extrabold text-pink"><Icon name="x" className="h-5 w-5" />{ar ? "ما الخطأ؟" : "What went wrong"}</div>
-                    <p className="mt-1 text-sm font-bold">{wrong}</p>
-                    <p className="mt-1 text-xs text-lilac">{ar ? `أعد المستوى ${part + 1} فقط.` : `Just try level ${part + 1} again.`}</p>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {(ar ? ["ضع وجهك أمام الكاميرا", "أرخِ فمك ثانية", "قلّد الفم المتحرك", "ثبّت حتى يمتلئ الشريط الأخضر"] : ["Face the camera", "Relax for a second", "Copy the moving mouth", "Hold until the green bar fills"]).map((t, i) => {
-                  const on = phase === "calib" ? i === 1 : phase === "live" ? (hold > 0.05 ? i === 3 : i === 2) : i === 0;
-                  return <li key={t} className={`flex items-center gap-2 rounded-2xl p-2.5 text-sm font-bold transition ${on ? "bg-sun text-night" : "bg-white/10 text-lilac"}`}><span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${on ? "bg-night text-sun" : "bg-white/15"}`}>{i + 1}</span>{t}</li>;
-                })}
-              </ol>
+      {watching && (
+        <div className="pop mt-5 grid gap-4">
+          <div className="flex items-center gap-3">
+            <div className="grid h-14 w-14 place-items-center rounded-2xl text-3xl text-white shadow-[0_5px_0_rgba(0,0,0,.25)]" style={{ background: `linear-gradient(160deg, ${u.color}, ${u.lip})` }}><span className="quran leading-none">{l.icon}</span></div>
+            <div className="min-w-0 flex-1"><h1 className="text-2xl font-extrabold sm:text-3xl">{l.title[lang]}</h1>{isIshmam && <span className="rounded-full bg-sun px-3 py-0.5 text-sm font-extrabold text-night">{ar ? `المستوى ${part + 1} من ٢` : `Level ${part + 1} of 2`}</span>}</div>
+          </div>
+          <Guide text={guideWatch} ar={ar} />
+          <div className="glass grid place-items-center p-5">
+            {isIshmam ? <Mouth key={`w${part}-${demoKey}`} shape="ishmam" frames={P.frames} className="w-64 sm:w-72" /> : <Mouth shape={l.shape} className="w-64 sm:w-72" />}
+            {isIshmam && part === 1 && (
+              <>
+                <p className="quran mt-1 text-5xl leading-[1.7] text-sun">تَأْمَ۫نَّا</p>
+                <button onClick={() => { playClip(WORD); setDemoKey((k) => k + 1); }} className="btn btn-glass mt-1"><Icon name="play" className="h-4 w-4" />{ar ? "استمع للشيخ مشاري" : "Hear Sheikh Mishary"}</button>
+              </>
             )}
           </div>
-          <div className="grid content-start gap-4">
-            {isIshmam ? (
-              <>
-                <div className="glass p-4 text-center">
-                  <h2 className="text-sm font-extrabold text-lilac">{ar ? `شاهد ثم قلّد: المستوى ${part + 1}` : `Watch, then copy: level ${part + 1}`}</h2>
-                  <Mouth key={`${part}-${demoKey}`} shape="ishmam" frames={P.frames} className="w-56" />
-                  <button onClick={() => { playClip(P.clip); setDemoKey((k) => k + 1); }} className="btn btn-glass mt-3 text-sm"><Icon name="play" className="h-4 w-4" />{P.clipLabel}</button>
-                </div>
-                <div className="glass p-4 text-center">
-                  <div className="text-xs font-bold text-lilac">{ar ? "سورة يوسف ١٢:١١ (جزء من الآية)" : "Surah Yusuf 12:11 (part of the ayah)"}</div>
-                  <p className="quran mt-1 text-3xl leading-[1.9]" dir="rtl"><span className="text-white/60">مَا لَكَ لَا </span><span className="rounded-xl bg-sun/20 px-2 text-sun">تَأْمَ۫نَّا</span></p>
-                  <div className="mt-2 flex justify-center gap-2">
-                    <button onClick={() => playClip(WORD)} className="btn btn-sun text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "الكلمة" : "The word"}</button>
-                    <button onClick={() => playClip(PHRASE)} className="btn btn-glass text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "مع ما قبلها" : "In context"}</button>
-                  </div>
-                  <p className="mt-3 text-start text-sm text-lilac">{ar ? "أصلها «تَأْمَنُنَا» بنونين، أُدغمت الأولى في الثانية. الإشمام: ضمّ الشفتين بلا صوت إشارةً إلى ضمة النون الأولى المحذوفة. القارئ: مشاري العفاسي." : "The word was originally «ta'manunā» with two nuns, merged into one doubled nun. Ishmam means rounding the lips with no sound, as a sign of the first nun's lost damma. Reciter: Mishary Alafasy."}</p>
-                </div>
-              </>
-            ) : (
-            <div className="glass p-4 text-center">
-              <h2 className="text-sm font-extrabold text-lilac">{ar ? "الشكل المطلوب" : "Target shape"}</h2>
-              <div className="grid place-items-center"><Mouth shape={l.shape} className="w-60" /></div>
-              <p className="mt-1 text-sm">{l.how[lang]}</p>
-              {l.ayah && <div className="mt-3 rounded-2xl bg-white/10 p-3"><p className="quran text-2xl">{ayah(l.ayah)}</p><audio controls src={audioUrl(l.ayah)} className="mt-2 w-full" preload="none" /></div>}
+          <BigButton icon="camera" onClick={ready}>{ar ? "أنا جاهز!" : "I'm ready!"}</BigButton>
+        </div>
+      )}
+
+      {phase === "gate" && (
+        <div className="pop mt-5 grid gap-4">
+          <Guide text={ar ? "يحتاج جود أن يرى شفتيك. اضغط «السماح» ثم «Allow»." : "Jawd needs to see your lips. Press the button, then press Allow."} ar={ar} />
+          <div className="glass"><PermissionGate kind={needMic ? "both" : "camera"} state={perm} onAllow={allow} /></div>
+        </div>
+      )}
+
+      {phase !== "watch" && phase !== "gate" && (
+        <div className={`mt-4 ${ishWatch ? "hidden" : ""}`}>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            {isIshmam && <span className="rounded-full bg-sun px-3 py-1 text-sm font-extrabold text-night">{ar ? `المستوى ${part + 1} من ٢ · ${P.mode}` : `Level ${part + 1} of 2 · ${P.mode}`}</span>}
+            <span className="text-lg font-extrabold">{tryGuide}</span>
+          </div>
+          <div className="relative overflow-hidden rounded-[2rem] border-4 bg-night shadow-[0_8px_0_#0b022a]" style={{ aspectRatio: "4 / 3", borderColor: hint.bad ? "#ff4fa0" : hold > 0.05 ? "#3ee0a1" : "#ffc83d" }}>
+            <video ref={video} playsInline muted className="hidden" />
+            <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
+            <div className="absolute end-3 top-3 rounded-2xl bg-night/75 p-1.5" title={ar ? "الشكل المطلوب" : "Target shape"}>
+              {isIshmam ? <Mouth key={`t${part}`} shape="ishmam" frames={P.frames} className="w-24" /> : <Mouth shape={l.shape} className="w-24" />}
             </div>
+            {phase === "loading" && <div className="absolute inset-0 grid place-items-center text-lg font-bold"><span className="bob">{ar ? "جارٍ تجهيز المرآة…" : "Getting the mirror ready…"}</span></div>}
+            {phase === "calib" && (
+              <div className="absolute inset-x-4 top-4 me-28 rounded-2xl bg-night/80 p-3 text-center font-bold">
+                {ar ? "أرخِ فمك لثانية…" : "Relax your mouth for a second…"}
+                <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/20"><div className="h-full bg-sun" style={{ width: `${calib * 100}%` }} /></div>
+              </div>
             )}
-            {feat && phase === "live" && (
-              <div className="glass grid gap-3 p-4">
+            {phase === "live" && hint.text && (
+              <div className={`absolute inset-x-3 bottom-3 flex items-center gap-2 rounded-2xl p-3 text-lg font-extrabold shadow-[0_4px_0_rgba(0,0,0,.25)] ${hint.bad ? "bg-pink text-white" : "bg-white text-night"}`}>
+                <img src="/logo.png" alt="" className="h-9 w-9 rounded-lg" />{hint.text}
+              </div>
+            )}
+          </div>
+          <div className="mt-3 h-7 overflow-hidden rounded-full bg-white/15"><div className="h-full rounded-full bg-mint shadow-[inset_0_-5px_0_rgba(0,0,0,.15)] transition-[width] duration-150" style={{ width: `${hold * 100}%` }} /></div>
+          {flash && <div className="pop mt-3 rounded-2xl bg-mint p-3 text-center text-lg font-extrabold text-night">{flash}</div>}
+          {wrong && !flash && (
+            <div className="pop mt-3 rounded-2xl border-2 border-pink bg-pink/15 p-4">
+              <div className="flex items-center gap-2 text-lg font-extrabold text-pink"><Icon name="x" className="h-5 w-5" />{ar ? "ما الخطأ؟" : "What went wrong"}</div>
+              <p className="mt-1 font-bold">{wrong}</p>
+              <p className="mt-1 text-sm text-lilac">{ar ? "حاول مرة أخرى، أنت قادر!" : "Try again, you can do it!"}</p>
+            </div>
+          )}
+          {feat && phase === "live" && (
+            <details className="glass mt-3 p-3">
+              <summary className="cursor-pointer text-sm font-extrabold text-lilac">{ar ? "🔍 تفاصيل القياس (للكبار)" : "🔍 Measurement details (for grown-ups)"}</summary>
+              <div className="mt-3 grid gap-3">
                 {l.conds.map((c) => {
                   const v = feat[c.f], max = c.f === "lipGap" ? 0.3 : 1;
                   const ok = !((c.min !== undefined && v < c.min) || (c.max !== undefined && v > c.max));
@@ -324,17 +319,13 @@ export default function MirrorPage() {
                     </div>
                   );
                 })}
-                {mic && (
-                  <div className="flex flex-wrap gap-2 text-sm font-bold">
-                    <span className={`flex items-center gap-1 rounded-full px-3 py-1 ${mic.quiet ? "bg-white/15" : "bg-sun text-night"}`}><Icon name="mic" className="h-4 w-4" />{mic.quiet ? (ar ? "صامت" : "Silent") : (ar ? "صوت" : "Sound")}</span>
-                    {l.hiss && <span className={`rounded-full px-3 py-1 ${mic.hiss ? "bg-mint text-night" : "bg-white/15"}`}>{ar ? "همس «ف»" : "\"f\" hiss"} {mic.hiss ? "✓" : ""}</span>}
-                  </div>
-                )}
+                {mic && <span className={`flex w-fit items-center gap-1 rounded-full px-3 py-1 text-sm font-bold ${mic.quiet ? "bg-white/15" : "bg-sun text-night"}`}><Icon name="mic" className="h-4 w-4" />{mic.quiet ? (ar ? "صامت" : "Silent") : (ar ? "صوت" : "Sound")}</span>}
               </div>
-            )}
-          </div>
+            </details>
+          )}
         </div>
       )}
+
       {phase === "done" && result && (
         <Celebration stars={result.stars} onRetry={restart} nextHref={next ? `/${next.kind}/${next.id}` : undefined}
           rows={[{ label: "XP", value: `+${result.stars * 10 + 5}` }, { label: ar ? "المدة" : "Time", value: `${result.secs.toFixed(1)}s` }, ...(isIshmam ? [{ label: ar ? "المحاولات" : "Tries", value: String(result.tries) }] : [])]} />

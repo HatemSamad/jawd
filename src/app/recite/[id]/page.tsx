@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { audioUrl, ayah, level, LEVELS, UNITS, type ReciteLevel } from "@/data/lessons";
@@ -10,6 +9,7 @@ import { alreadyGranted } from "@/lib/perm";
 import { award } from "@/lib/progress";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import Celebration from "@/components/Celebration";
+import { BigButton, Guide, StepBar } from "@/components/KidSteps";
 import { Icon } from "@/components/Icons";
 
 const TEMPO = { slow: 0.6, medium: 0.45, fast: 0.33 } as const;
@@ -23,8 +23,9 @@ export default function RecitePage() {
   const [perm, setPerm] = useState<PermState>("ask");
   const [ready, setReady] = useState(false);
   useEffect(() => { alreadyGranted(["microphone"]).then((g) => g && setReady(true)); }, []);
-  const [tempo, setTempo] = useState<Tempo>("medium");
+  const [tempo] = useState<Tempo>("medium");
   const [phase, setPhase] = useState<"idle" | "rec" | "busy" | "done">("idle");
+  const [stage, setStage] = useState<"listen" | "try">("listen");
   const [lv, setLv] = useState<number[]>([]);
   const [beat, setBeat] = useState(0);
   const [m, setM] = useState<Metrics | null>(null);
@@ -37,7 +38,7 @@ export default function RecitePage() {
   if (!l || l.kind !== "recite") return <p className="pt-10">Not found</p>;
   const u = UNITS.find((x) => x.id === l.unit)!;
   const next = LEVELS[LEVELS.findIndex((x) => x.id === l.id) + 1];
-  const unit = TEMPO[tempo];
+  const unit = TEMPO[tempo]; // only the beat dots; madd counts use the learned harakah
   const timed = l.rule === "madd" || l.rule === "ghunnah";
 
   async function allow() {
@@ -85,72 +86,84 @@ export default function RecitePage() {
   const text = l.ayat.map(ayah).join(" ۝ ");
   const i = text.indexOf(l.focus);
 
+  const step: 0 | 1 | 2 = phase === "done" ? 2 : stage === "listen" ? 0 : 1;
+  const labels: [string, string, string] = ar ? ["استمع", "دورك", "النجوم"] : ["Listen", "Your turn", "Stars"];
+  const listenAyah = () => new Audio(audioUrl(l.ayat[0])).play().catch(() => {});
+  const Ayah = ({ big }: { big?: boolean }) => (
+    <p className={`quran text-center leading-loose text-white ${big ? "text-4xl sm:text-5xl" : "text-2xl sm:text-3xl"}`} dir="rtl">
+      {i < 0 ? text : <>{text.slice(0, i)}<span className="rounded-xl bg-sun px-2 text-night">{l.focus}</span>{text.slice(i + l.focus.length)}</>}
+    </p>
+  );
+
   return (
-    <div className="pt-5">
-      <div className="flex items-center gap-3">
-        <Link href="/" className="grid h-10 w-10 place-items-center rounded-full bg-white/10 hover:bg-white/20" aria-label="Back"><Icon name="x" className="h-5 w-5" /></Link>
-        <div className="h-4 flex-1 overflow-hidden rounded-full bg-white/15"><div className="h-full rounded-full bg-mint transition-all" style={{ width: phase === "done" ? "100%" : phase === "rec" ? "50%" : "8%" }} /></div>
-      </div>
-      <section className="hero mt-4 p-6" style={{ ["--h" as string]: u.color, ["--lip" as string]: u.lip }}>
-        <span className="rounded-full bg-white/25 px-3 py-0.5 text-xs font-extrabold">{u.title[lang]}</span>
-        <h1 className="mt-1 text-3xl font-extrabold">{l.title[lang]}</h1>
-        <p className="quran mt-3 text-center text-3xl leading-loose text-white sm:text-4xl">
-          {i < 0 ? text : <>{text.slice(0, i)}<span className="rounded-xl bg-sun px-2 text-night">{l.focus}</span>{text.slice(i + l.focus.length)}</>}
-        </p>
-        <p className="mt-3 text-white/90">{l.how[lang]}</p>
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button onClick={() => new Audio(audioUrl(l.ayat[0])).play().catch(() => {})} className="btn btn-glass"><Icon name="play" className="h-4 w-4" />{ar ? "استمع (الحصري)" : "Listen (Al-Husary)"}</button>
-          <span className="rounded-full bg-black/20 px-3 py-1.5 text-sm font-bold">{ar ? "الهدف: " : "Goal: "}{goal}</span>
-        </div>
-      </section>
+    <div className="mx-auto max-w-3xl pt-4">
+      <StepBar step={step} labels={labels} />
 
-      {!ready ? (
-        <div className="glass mt-5"><PermissionGate kind="mic" state={perm} onAllow={allow} /></div>
-      ) : (
-        <div className="glass mt-5 p-6 text-center">
-          {timed && (
-            <div className="mb-4 flex flex-wrap items-center justify-center gap-2 text-sm font-bold">
-              <span className="text-lilac">{ar ? "طول الحركة:" : "Count speed:"}</span>
-              {(Object.keys(TEMPO) as Tempo[]).map((k) => <button key={k} disabled={phase === "rec"} onClick={() => setTempo(k)} className={`rounded-full px-3 py-1.5 ${tempo === k ? "bg-sun text-night" : "bg-white/10"}`}>{ar ? { slow: "بطيء", medium: "متوسط", fast: "سريع" }[k] : k[0].toUpperCase() + k.slice(1)}</button>)}
+      {stage === "listen" && (
+        <div className="pop mt-5 grid gap-4">
+          <section className="hero p-5" style={{ ["--h" as string]: u.color, ["--lip" as string]: u.lip }}>
+            <div className="flex items-center justify-between gap-2"><h1 className="text-2xl font-extrabold sm:text-3xl">{l.title[lang]}</h1><span className="rounded-full bg-black/20 px-3 py-1 text-sm font-bold">{ar ? "الهدف: " : "Goal: "}{goal}</span></div>
+            <div className="mt-3"><Ayah big /></div>
+          </section>
+          <Guide text={`${ar ? "استمع أولًا للشيخ مشاري." : "First, listen to Sheikh Mishary."} ${l.how[lang]}`} ar={ar} />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <BigButton icon="play" tone="mint" onClick={listenAyah}>{ar ? "استمع" : "Listen"}</BigButton>
+            <BigButton icon="mic" tone="pink" onClick={() => setStage("try")}>{ar ? "دوري!" : "My turn!"}</BigButton>
+          </div>
+        </div>
+      )}
+
+      {stage === "try" && (
+        <div className="pop mt-5 grid gap-4">
+          <div className="glass p-4"><Ayah /></div>
+          {!ready ? (
+            <>
+              <Guide text={ar ? "يحتاج جود أن يسمعك. اضغط الزر ثم «Allow»." : "Jawd needs to hear you. Press the button, then press Allow."} ar={ar} />
+              <div className="glass"><PermissionGate kind="mic" state={perm} onAllow={allow} /></div>
+            </>
+          ) : (
+            <div className="glass grid justify-items-center gap-3 p-6 text-center">
+              {phase === "rec" ? (
+                <>
+                  {timed && <div className="flex gap-2" aria-hidden>{Array.from({ length: 6 }).map((_, k) => <span key={k} className={`grid h-11 w-11 place-items-center rounded-full text-lg font-extrabold transition ${k === beat % 6 ? "scale-125 bg-sun text-night" : "bg-white/10"}`}>{k + 1}</span>)}</div>}
+                  <div className="flex h-16 items-center gap-[3px]" aria-hidden>
+                    {Array.from({ length: 48 }).map((_, k) => { const v = lv[k - (48 - lv.length)] ?? 0; return <span key={k} className="w-1.5 rounded-full bg-mint" style={{ height: `${Math.max(4, Math.min(64, v * 900))}px`, opacity: v ? 1 : 0.25 }} />; })}
+                  </div>
+                  <button onClick={() => (stopFlag.current.stop = true)} aria-label="Stop" className="grid h-28 w-28 place-items-center rounded-full border-4 border-pink bg-white/10"><span className="h-10 w-10 rounded-xl bg-pink" /></button>
+                  <p className="text-lg font-extrabold">{ar ? "اقرأ الآن… سأتوقف وحدي عندما تسكت" : "Recite now… I'll stop by myself when you're quiet"}</p>
+                </>
+              ) : phase === "busy" ? <p className="bob py-10 text-2xl font-extrabold">{ar ? "جود يستمع لقراءتك…" : "Jawd is checking your recitation…"}</p> : (
+                <>
+                  <button onClick={record} aria-label="Record" className="grid h-36 w-36 place-items-center rounded-full bg-gradient-to-b from-[#ff74b5] to-[#ff3d94] text-white shadow-[0_8px_0_#b81d66,0_0_0_14px_#ff4fa033] transition hover:scale-105 active:translate-y-1"><Icon name="mic" className="h-16 w-16" /></button>
+                  <span className="text-2xl font-extrabold">{phase === "done" ? (ar ? "حاول مرة أخرى" : "Try again") : (ar ? "اضغط واقرأ" : "Tap and recite")}</span>
+                  <button onClick={listenAyah} className="btn btn-glass text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "استمع مرة أخرى" : "Listen again"}</button>
+                </>
+              )}
             </div>
           )}
-          {phase === "rec" ? (
-            <div className="flex flex-col items-center">
-              {timed && <div className="mb-3 flex gap-2" aria-hidden>{Array.from({ length: 6 }).map((_, k) => <span key={k} className={`grid h-9 w-9 place-items-center rounded-full text-sm font-extrabold transition ${k === beat % 6 ? "scale-125 bg-sun text-night" : "bg-white/10"}`}>{k + 1}</span>)}</div>}
-              <div className="mb-4 flex h-16 items-center gap-[3px]" aria-hidden>
-                {Array.from({ length: 48 }).map((_, k) => { const v = lv[k - (48 - lv.length)] ?? 0; return <span key={k} className="w-1.5 rounded-full bg-mint" style={{ height: `${Math.max(4, Math.min(64, v * 900))}px`, opacity: v ? 1 : 0.25 }} />; })}
+
+          {m && phase === "done" && (
+            <>
+              <div className="hero p-5">
+                <h2 className="flex items-center gap-2 font-extrabold"><img src="/logo.png" alt="" className="h-8 w-8 rounded-lg" />{ar ? "المدرّب" : "Coach"}{coach?.ai && <span className="rounded-full bg-white/20 px-2 text-xs">AI · Nebius</span>}</h2>
+                <p className="mt-2 text-lg">{coach ? coach.text : "…"}</p>
               </div>
-              <button onClick={() => (stopFlag.current.stop = true)} aria-label="Stop" className="grid h-20 w-20 place-items-center rounded-full border-4 border-pink bg-white/10"><span className="h-7 w-7 rounded-lg bg-pink" /></button>
-              <p className="mt-2 text-sm text-lilac">{ar ? "اقرأ الآن، وسيتوقف تلقائيًا عند الصمت" : "Recite now. It stops by itself when you go quiet."}</p>
-            </div>
-          ) : phase === "busy" ? <p className="bob text-lg font-bold">{ar ? "جارٍ التحليل…" : "Checking your recitation…"}</p> : (
-            <div className="flex flex-col items-center gap-2">
-              <button onClick={record} aria-label="Record" className="grid h-24 w-24 place-items-center rounded-full bg-gradient-to-b from-[#ff74b5] to-[#ff3d94] text-white shadow-[0_6px_0_#b81d66,0_0_0_10px_#ff4fa033] transition hover:scale-105 active:translate-y-1"><Icon name="mic" className="h-11 w-11" /></button>
-              <span className="font-extrabold">{phase === "done" ? (ar ? "حاول مجددًا" : "Try again") : (ar ? "اضغط وابدأ القراءة" : "Tap and recite")}</span>
-            </div>
+              <details className="glass p-4">
+                <summary className="cursor-pointer text-sm font-extrabold text-lilac">{ar ? "🔍 ما قاسه جود (للكبار)" : "🔍 What Jawd measured (for grown-ups)"}</summary>
+                <p className="mt-2 text-3xl font-extrabold text-sun">{value}</p>
+                <Envelope env={m.envelope} thr={m.threshold} hl={hl as [number, number] | null} />
+                <p className="mt-2 text-sm">{missed === null ? (ar ? "فحص الكلمات يحتاج كروم" : "Word check needs Chrome") : missed.length === 0 ? (ar ? "✓ سُمعت كل الكلمات" : "✓ Every word heard") : <>{ar ? "كلمات فائتة: " : "Missed: "}<span className="quran text-xl text-pink">{missed.join("، ")}</span></>}</p>
+              </details>
+            </>
           )}
+          {stars === 0 && phase === "done" && <p className="text-center text-lg font-bold text-pink">{ar ? "لم نسمعك جيدًا. اقترب من المايك." : "We couldn't hear you well. Move closer to the mic."}</p>}
         </div>
       )}
 
-      {m && phase === "done" && (
-        <div className="mt-5 grid gap-4 sm:grid-cols-2">
-          <div className="glass p-5">
-            <h2 className="text-sm font-extrabold text-lilac">{ar ? "ما قاسه جود" : "What Jawd measured"}</h2>
-            <p className="mt-1 text-3xl font-extrabold text-sun">{value}</p>
-            <Envelope env={m.envelope} thr={m.threshold} hl={hl as [number, number] | null} />
-            <p className="mt-2 text-sm">{missed === null ? (ar ? "فحص الكلمات يحتاج كروم" : "Word check needs Chrome") : missed.length === 0 ? (ar ? "✓ سُمعت كل الكلمات" : "✓ Every word heard") : <>{ar ? "كلمات فائتة: " : "Missed: "}<span className="quran text-xl text-pink">{missed.join("، ")}</span></>}</p>
-          </div>
-          <div className="hero p-5">
-            <h2 className="flex items-center gap-2 font-extrabold"><img src="/logo.png" alt="" className="h-8 w-8 rounded-lg" />{ar ? "المدرّب" : "Coach"}{coach?.ai && <span className="rounded-full bg-white/20 px-2 text-xs">AI · Nebius</span>}</h2>
-            <p className="mt-2">{coach ? coach.text : "…"}</p>
-          </div>
-        </div>
-      )}
-      {stars === 0 && phase === "done" && <p className="mt-4 text-center font-bold text-pink">{ar ? "لم نسمعك جيدًا. اقترب من المايك." : "We couldn't hear you well. Move closer to the mic."}</p>}
       {showCele && m && (
         <Celebration stars={stars} onRetry={() => { setShowCele(false); record(); }} nextHref={next ? `/${next.kind}/${next.id}` : undefined}
           rows={[{ label: ar ? "النتيجة" : "Result", value }, { label: ar ? "الهدف" : "Goal", value: goal }, { label: "XP", value: `+${stars * 10 + 5}` }]}>
-          <button onClick={() => setShowCele(false)} className="btn btn-glass mt-4 w-full">{ar ? "عرض التفاصيل وملاحظات المدرّب" : "See details & coach tips"}</button>
+          <button onClick={() => setShowCele(false)} className="btn btn-glass mt-4 w-full">{ar ? "ملاحظات المدرّب" : "See the coach's tips"}</button>
         </Celebration>
       )}
     </div>
