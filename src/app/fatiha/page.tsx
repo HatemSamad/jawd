@@ -12,16 +12,26 @@ import { useLang } from "@/lib/i18n";
 import { alreadyGranted } from "@/lib/perm";
 import { award } from "@/lib/progress";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
-import Celebration from "@/components/Celebration";
 import CompareAyah, { type UserTake } from "@/components/CompareAyah";
 import { drawMouth, features, loadFaceLandmarker, resetMouthBox } from "@/lib/face";
 import { Icon } from "@/components/Icons";
+import ALAFASY from "@/data/alafasy-fatiha.json";
 
 const UNIT = 0.42; // seconds per harakah (count) at a calm murattal pace
 type WState = "pending" | "ok" | "skipped" | "unclear";
 type Check = { ok: boolean; warn?: boolean; tip?: boolean; label: string; detail: string };
-type Result = { a: number; checks: Check[]; score: number; arid: number; m: Metrics };
-type Toast = { id: number; ok: boolean; text: string };
+type Result = { a: number; checks: Check[]; score: number; arid: number; m: Metrics; marks: Record<number, Mark> };
+type Line = { ok: boolean; text: string; w?: number; a?: number };
+type MarkKind = "skip" | "unclear" | "madd" | "lips";
+type Mark = { kind: MarkKind; text: string };
+const PRIORITY: MarkKind[] = ["skip", "madd", "unclear", "lips"];
+let wordAudio: HTMLAudioElement | null = null;
+function playAlafasyWord(a: number, k: number) {
+  const seg = ALAFASY[a]?.segs[k]; if (!seg) return;
+  wordAudio?.pause(); const au = new Audio(ALAFASY[a].url); wordAudio = au;
+  au.addEventListener("loadedmetadata", () => { au.currentTime = seg[0] / 1000; au.play().catch(() => {}); });
+  au.addEventListener("timeupdate", () => { if (au.currentTime * 1000 >= seg[1] + 120) au.pause(); });
+}
 
 // Flat word list (without ayah-number markers) with ayah index and madd expectations
 const WORDS: (Word & { a: number; last: boolean; madd: number[] | null })[] = AYAT.flatMap((ws, a) => {
@@ -52,22 +62,38 @@ export default function Fatiha() {
   const [hold, setHold] = useState(0);
   const [holdTarget, setHoldTarget] = useState<number[] | null>(null);
   const [results, setResults] = useState<Record<number, Result>>({});
-  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [line, setLine] = useState<Line | null>(null);
+  const [marks, setMarks] = useState<Record<number, Mark>>({});
+  const [sheet, setSheet] = useState<{ w?: number; a?: number } | null>(null);
+  const marksRef = useRef<Record<number, Mark>>({});
   const [coach, setCoach] = useState<{ text: string; ai: boolean } | null>(null);
   const [celebrate, setCelebrate] = useState<{ stars: number; score: number } | null>(null);
   const [takes, setTakes] = useState<Record<number, UserTake>>({});
   const [camOn, setCamOn] = useState(false);
-  const [lips, setLips] = useState<Record<number, boolean>>({});
+  const [, setLips] = useState<Record<number, boolean>>({});
+  const reviewRef = useRef<HTMLDivElement>(null);
   const camRef = useRef<HTMLCanvasElement>(null);
   const vidRef = useRef<HTMLVideoElement>(null);
   const lipsRef = useRef<Record<number, boolean>>({});
   const eng = useRef<{ stop: () => void } | null>(null);
   useEffect(() => () => eng.current?.stop(), []);
 
-  const toast = (ok: boolean, text: string) => {
-    const id = Date.now() + Math.random();
-    setToasts((t) => [{ id, ok, text }, ...t].slice(0, 3));
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000);
+  // One message at a time, in the dock, pointing at the word (replaces the old stacked popups)
+  const toast = (ok: boolean, text: string, w?: number, a?: number) => setLine({ ok, text, w, a });
+  const mark = (i: number, m: Mark) => {
+    const old = marksRef.current[i];
+    if (old && PRIORITY.indexOf(old.kind) <= PRIORITY.indexOf(m.kind)) return;
+    marksRef.current = { ...marksRef.current, [i]: m }; setMarks(marksRef.current);
+  };
+
+  const KIND: Record<MarkKind, string> = ar
+    ? { skip: "تركتَها", madd: "طول المدّ", unclear: "غير واضحة", lips: "الشفتان" }
+    : { skip: "left out", madd: "madd length", unclear: "not clear", lips: "lips" };
+  const KIND_STYLE: Record<MarkKind, string> = {
+    skip: "bg-pink/25 underline decoration-pink decoration-wavy decoration-[3px] underline-offset-[14px]",
+    madd: "bg-orange/25 underline decoration-orange decoration-[3px] underline-offset-[14px]",
+    unclear: "bg-sun/20 underline decoration-sun decoration-dotted decoration-[3px] underline-offset-[14px]",
+    lips: "bg-pink/15 underline decoration-pink decoration-dashed decoration-[3px] underline-offset-[14px]",
   };
 
   async function allow() {
@@ -83,6 +109,9 @@ export default function Fatiha() {
     const v = verdicts(EXP[a], sim, alts, m.voicedSec, total * secPerSyl, (run) => run.reduce((x, k) => x + syl[k], 0) / total);
     const skipped = idx.filter((_, k) => v[k] === "skipped"), unclear = idx.filter((_, k) => v[k] === "unclear");
     const names = (l: number[]) => l.map((i) => WORDS[i].plain).join(ar ? "، " : " · ");
+    const marks: Record<number, Mark> = {};
+    skipped.forEach((i) => (marks[i] = { kind: "skip", text: ar ? "تركتَ هذه الكلمة. اقرأها في مكانها." : "You left this word out. Recite it in its place." }));
+    unclear.forEach((i) => (marks[i] = { kind: "unclear", text: ar ? "لم أسمع هذه الكلمة بوضوح. انطق كل حرف كاملًا وبصوت واضح." : "I couldn't hear this word clearly. Pronounce every letter fully, in a clear voice." }));
     const checks: Check[] = [];
     checks.push(skipped.length ? { ok: false, label: ar ? "الكلمات" : "Words", detail: ar ? `تركتَ: ${names(skipped)}${unclear.length ? `، ولم تتضح: ${names(unclear)}` : ""}` : `You left out: ${names(skipped)}${unclear.length ? `. Not clear: ${names(unclear)}` : ""}` }
       : unclear.length ? { ok: false, warn: true, label: ar ? "الكلمات" : "Words", detail: ar ? `لم أسمع بوضوح: ${names(unclear)}. أعطِ كل حرف حقه.` : `I couldn't hear clearly: ${names(unclear)}. Pronounce every letter fully.` }
@@ -90,7 +119,11 @@ export default function Fatiha() {
     const c = m.endCounts, near = [2, 4, 6].reduce((x, y) => (Math.abs(y - c) < Math.abs(x - c) ? y : x));
     const endOk = c >= 1.4 && Math.abs(c - near) <= 0.8;
     checks.push({ ok: endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop", detail: c < 1.4 ? (ar ? `قصير (${c.toFixed(1)}). امدد قبل الوقف ٢ أو ٤ أو ٦ حركات.` : `Too short (${c.toFixed(1)} counts). Hold it 2, 4 or 6 before stopping.`) : endOk ? `${c.toFixed(1)} ≈ ${near} ✓` : (ar ? `${c.toFixed(1)}: بين الأطوال. اختر ٢ أو ٤ أو ٦.` : `${c.toFixed(1)} counts, in between. Choose 2, 4 or 6.`) });
+    const lastI = idx[idx.length - 1];
+    if (!endOk && !marks[lastI]) marks[lastI] = { kind: "madd", text: (ar ? "المدّ العارض عند الوقف: " : "Madd at the stop: ") + checks[checks.length - 1].detail };
     const sp = SPECIAL[a];
+    if (sp?.kind === "lazim" && m.innerCounts < 5) { const wi = idx.find((i) => WORDS[i].madd?.[0] === 6) ?? lastI; marks[wi] = { kind: "madd", text: ar ? `المدّ اللازم في ٱلضَّآلِّينَ ست حركات، ومددته ${m.innerCounts.toFixed(1)} فقط. امدد الألف قبل اللام المشددة طويلًا.` : `The necessary madd in ٱلضَّآلِّينَ is 6 counts; you held ${m.innerCounts.toFixed(1)}. Stretch the «aa» before the doubled lam much longer.` }; }
+    if (sp?.kind === "tabii" && (m.firstCounts < 1.3 || m.firstCounts > 3.2)) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${m.firstCounts.toFixed(1)}.` : `The natural madd in مَٰلِكِ is exactly 2 counts; yours was ≈ ${m.firstCounts.toFixed(1)}.` };
     if (sp?.kind === "lazim") { const v = m.innerCounts; checks.push({ ok: v >= 5, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)", detail: v >= 5 ? `${v.toFixed(1)} ✓` : (ar ? `${v.toFixed(1)} فقط في ٱلضَّآلِّينَ. يجب ست حركات.` : `Only ${v.toFixed(1)} counts in ٱلضَّآلِّينَ. It must be 6.`) }); }
     if (sp?.kind === "tabii") { const v = m.firstCounts; const ok = v >= 1.3 && v <= 3.2; checks.push({ ok, warn: !ok, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: ok ? `≈ ${v.toFixed(1)} ✓` : v > 3.2 ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "قصير في مَٰلِكِ." : "Too short in مَٰلِكِ.") }); }
     const lipW = idx.filter((i) => i in lipsRef.current);
@@ -102,14 +135,14 @@ export default function Fatiha() {
     const wordScore = (v.filter((x) => x === "ok").length + 0.5 * unclear.length) / idx.length;
     const other = checks.slice(1).filter((x) => !x.tip);
     const score = Math.round(100 * (0.55 * wordScore + 0.45 * (other.filter((x) => x.ok).length / Math.max(other.length, 1))));
-    return { a, checks, score, arid: endOk ? near : 0, m, v };
+    return { a, checks, score, arid: endOk ? near : 0, m, v, marks };
   }
 
   async function start() {
     const W = window as unknown as { SpeechRecognition?: new () => SpeechRec; webkitSpeechRecognition?: new () => SpeechRec };
     const SR = W.SpeechRecognition ?? W.webkitSpeechRecognition;
     if (!SR) { setSrOk(false); return; }
-    setStates(WORDS.map(() => "pending")); setPos(-1); setResults({}); setCoach(null); setCelebrate(null); setToasts([]);
+    setStates(WORDS.map(() => "pending")); setPos(-1); setResults({}); setCoach(null); setCelebrate(null); setLine(null); setSheet(null); setMarks({}); marksRef.current = {};
     setTakes({}); setLips({}); lipsRef.current = {};
     const mic = await openMic();
     // record the take so it can be compared with Sheikh Mishary Alafasy afterwards
@@ -160,8 +193,13 @@ export default function Fatiha() {
       if (r.v.every((x) => x === "ok") && r.m.voicedSec > 0.5) { pace.push(r.m.voicedSec / IDX[a].reduce((x, i) => x + syllables(WORDS[i].plain), 0)); const srt = [...pace].sort((x, y) => x - y); secPerSyl = Math.min(0.35, Math.max(0.12, srt[Math.floor(srt.length / 2)])); }
       st = [...st]; IDX[a].forEach((i, k) => (st[i] = r.v[k])); setStates(st);
       done[a] = r; setResults({ ...done });
-      const bad = r.checks.find((c) => !c.ok);
-      toast(!bad, bad ? `${ar ? "الآية" : "Ayah"} ${a + 1}: ${bad.detail}` : `${ar ? "الآية" : "Ayah"} ${a + 1}: ${ar ? "ممتاز! ما شاء الله" : "excellent, ma sha Allah!"}`);
+      Object.entries(r.marks).forEach(([i, m]) => mark(+i, m));
+      const top = Object.entries(r.marks).sort((x, y) => PRIORITY.indexOf(x[1].kind) - PRIORITY.indexOf(y[1].kind))[0];
+      const bad = r.checks.find((c) => !c.ok && !c.tip);
+      const n = ar ? `الآية ${a + 1}` : `Ayah ${a + 1}`;
+      if (top) toast(false, `${n} · «${WORDS[+top[0]].plain}»: ${KIND[top[1].kind]}. ${ar ? "اضغط الكلمة" : "Tap the word"}`, +top[0]);
+      else if (bad) toast(false, `${n}: ${bad.detail}`, undefined, a);
+      else toast(true, `${n}: ${ar ? "ممتاز! ما شاء الله" : "excellent, ma sha Allah!"}`);
       if (a === 6 || Object.keys(done).length === 7) finish();
     };
     const move = (np: number) => {
@@ -181,7 +219,8 @@ export default function Fatiha() {
             if (seen.filter((t) => t >= lo && t <= hi).length < 6) return;
             const good = closed.some((t) => t >= lo && t <= hi);
             lipsRef.current[w] = good; setLips({ ...lipsRef.current });
-            if (!good) toast(false, ar ? `«${WORDS[w].plain}»: أطبق شفتيك تمامًا على م/ب` : `«${WORDS[w].plain}»: close your lips fully on م / ب`);
+            if (!good) mark(w, { kind: "lips", text: ar ? "لم تنطبق شفتاك تمامًا على الميم أو الباء في هذه الكلمة. أطبقهما بإحكام لحظة." : "Your lips didn't fully close on the م or ب in this word. Press them together firmly for a moment." });
+            if (!good) toast(false, ar ? `«${WORDS[w].plain}»: أطبق شفتيك تمامًا على م/ب` : `«${WORDS[w].plain}»: close your lips fully on م / ب`, w);
           }, 450);
         }
       }
@@ -261,9 +300,10 @@ export default function Fatiha() {
       const w = WORDS[p + 1]?.madd ? WORDS[p + 1] : WORDS[p]?.madd ? WORDS[p] : null;
       if (!w?.madd) return;
       const t = w.madd;
-      if (t[0] === 6 && c < 5) toast(false, ar ? `«${w.plain}»: مددت ${c.toFixed(1)}، المطلوب ٦ حركات` : `«${w.plain}»: you held ${c.toFixed(1)}, it needs 6 counts`);
+      const wi = WORDS.indexOf(w);
+      if (t[0] === 6 && c < 5) toast(false, ar ? `«${w.plain}»: مددت ${c.toFixed(1)}، المطلوب ٦ حركات` : `«${w.plain}»: you held ${c.toFixed(1)}, it needs 6 counts`, wi);
       else if (t[0] === 6) toast(true, ar ? `مدّ لازم ممتاز: ${c.toFixed(1)} حركات` : `Perfect necessary madd: ${c.toFixed(1)} counts`);
-      else if (t.length === 1 && t[0] === 2 && c > 3.4) toast(false, ar ? `«${w.plain}»: مدّ طبيعي، حركتان فقط` : `«${w.plain}»: natural madd is only 2 counts`);
+      else if (t.length === 1 && t[0] === 2 && c > 3.4) toast(false, ar ? `«${w.plain}»: مدّ طبيعي، حركتان فقط` : `«${w.plain}»: natural madd is only 2 counts`, wi);
     }
 
     function finish() {
@@ -301,6 +341,7 @@ export default function Fatiha() {
     } catch { setCoach({ text: fallback, ai: false }); }
   }
 
+  useEffect(() => { if (celebrate) setTimeout(() => reviewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 300); }, [celebrate]);
   const next = WORDS[pos + 1];
   const reached = Object.values(results);
   const tgt = holdTarget ? Math.max(...holdTarget) : 6;
@@ -331,12 +372,13 @@ export default function Fatiha() {
               <span key={a}>
                 {ws.map((w) => {
                   if (w.end) return (
-                    <button key={w.key} onClick={() => new Audio(audioUrl(`1:${a + 1}`)).play().catch(() => {})} title={ar ? "استمع للحصري" : "Listen (Al-Husary)"}
+                    <button key={w.key} onClick={() => (r ? setSheet({ a }) : new Audio(audioUrl(`1:${a + 1}`)).play().catch(() => {}))} title={r ? (ar ? "تفاصيل الآية" : "Ayah details") : (ar ? "استمع للحصري" : "Listen (Al-Husary)")}
                       className={`mx-1 inline-grid h-11 w-11 place-items-center rounded-full border-2 align-middle text-xl transition ${r ? (r.score >= 80 ? "border-mint bg-mint/25 text-mint" : r.score >= 55 ? "border-sun bg-sun/25 text-sun" : "border-pink bg-pink/25 text-pink") : "border-sun/60 text-sun"}`}>{w.plain}</button>
                   );
-                  const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && i === pos + 1, passed = live && i <= pos;
-                  const cls = cur ? "bg-sun/25 shadow-[0_0_0_2px_#ffc83d] bob" : s === "ok" ? "drop-shadow-[0_0_8px_#3ee0a180]" : s === "skipped" ? "bg-pink/25 underline decoration-pink decoration-wavy decoration-2 underline-offset-[14px]" : s === "unclear" ? "bg-sun/20 underline decoration-sun decoration-dotted decoration-2 underline-offset-[14px]" : passed ? "" : live ? "opacity-45" : "";
-                  return <span key={w.key} className={`relative inline-block rounded-xl px-1 transition duration-300 ${cls} ${lips[i] === false ? "ring-2 ring-pink" : ""}`}>{lips[i] !== undefined && <span className={`absolute -top-1 start-0 h-3 w-3 rounded-full ${lips[i] ? "bg-mint" : "bg-pink"}`} title={ar ? "الشفتان" : "Lips"} />}{w.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>)}</span>;
+                  const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && i === pos + 1, passed = live && i <= pos, mk = marks[i];
+                  const cls = mk ? `${KIND_STYLE[mk.kind]} cursor-pointer hover:brightness-125` : cur ? "bg-sun/25 shadow-[0_0_0_2px_#ffc83d] bob" : s === "ok" ? "drop-shadow-[0_0_8px_#3ee0a180]" : passed ? "" : live ? "opacity-45" : "";
+                  const focus = line?.w === i || sheet?.w === i;
+                  return <span key={w.key} onClick={mk ? () => setSheet({ w: i }) : undefined} className={`relative inline-block rounded-xl px-1 transition duration-300 ${cls} ${focus ? "ring-2 ring-white" : ""}`}>{w.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>)}</span>;
                 }).reduce<React.ReactNode[]>((acc, el, k) => (k ? [...acc, " ", el] : [el]), [])}{" "}
               </span>
             );
@@ -344,23 +386,24 @@ export default function Fatiha() {
         </div>
         <div className="mt-5 flex flex-wrap justify-center gap-2 text-sm font-bold">
           {LEGEND.map((x) => <span key={x.c} className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1"><span className={`${x.c} text-lg`}>●</span>{ar ? x.ar : x.en}</span>)}
-          <span className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1"><span className="h-3 w-5 rounded bg-pink/60" />{ar ? "فاتت" : "Skipped"}</span>
-          <span className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1"><span className="h-3 w-5 rounded bg-sun/50" />{ar ? "غير واضحة" : "Unclear"}</span>
+          {(Object.keys(KIND) as MarkKind[]).map((k) => <span key={k} className={`rounded-full bg-white/10 px-3 py-1 ${KIND_STYLE[k].replace(/bg-\S+/, "")} underline-offset-4`}>{KIND[k]}</span>)}
         </div>
       </section>
 
-      {/* Live toasts */}
-      <div className="pointer-events-none fixed end-4 top-20 z-40 grid w-[min(92vw,360px)] gap-2">
-        {toasts.map((t) => (
-          <div key={t.id} className={`pop flex items-start gap-2 rounded-2xl p-3 font-bold shadow-[0_5px_0_rgba(0,0,0,.3)] ${t.ok ? "bg-mint text-night" : "bg-white text-night"}`}>
-            <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${t.ok ? "bg-night text-mint" : "bg-pink text-white"}`}><Icon name={t.ok ? "check" : "x"} className="h-4 w-4" /></span>{t.text}
-          </div>
-        ))}
-      </div>
-
       {/* Per-ayah corrections */}
-      {reached.length > 0 && (
+      {!live && reached.length > 0 && (
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
+          <div ref={reviewRef} className="hero scroll-mt-24 p-5 sm:col-span-2" style={{ ["--h" as string]: "#7c3aed", ["--lip" as string]: "#3b1a8f" }}>
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex gap-1">{[1, 2, 3].map((k) => <Icon key={k} name="star" className={`h-10 w-10 ${celebrate && k <= celebrate.stars ? "pop text-sun drop-shadow-[0_3px_0_#b8860b]" : "text-white/25"}`} />)}</div>
+              <div className="flex-1">
+                <h2 className="text-2xl font-extrabold">{ar ? "مراجعتك" : "Your review"}</h2>
+                <p className="text-sm font-bold text-white/80">{celebrate ? `${ar ? "النتيجة" : "Score"} ${celebrate.score}% · ${reached.length}/7 ${ar ? "آيات" : "ayat"} · +${celebrate.stars * 10 + 5} XP` : ""}</p>
+              </div>
+              <button onClick={start} className="btn btn-sun"><Icon name="mic" className="h-5 w-5" />{ar ? "اقرأ مرة أخرى" : "Recite again"}</button>
+            </div>
+            <p className="mt-3 text-sm font-bold">{Object.keys(marks).length ? (ar ? `الكلمات الملوّنة في المصحف أعلاه فيها ملاحظة، اضغطها للتفاصيل. وتحت كل آية: قارن قراءتك بالعفاسي.` : `Words underlined in the mushaf above need attention. Tap them for details. Under each ayah you can compare your recitation with Alafasy.`) : (ar ? "لا أخطاء في الكلمات، ما شاء الله! قارن قراءتك بالعفاسي تحت كل آية." : "No word mistakes, ma sha Allah! Compare your recitation with Alafasy under each ayah.")}</p>
+          </div>
           {reached.sort((x, y) => x.a - y.a).map((r) => (
             <div key={r.a} className="glass pop p-4">
               <div className="flex items-center justify-between"><span className="font-extrabold">{ar ? `الآية ${r.a + 1}` : `Ayah ${r.a + 1}`}</span>
@@ -383,6 +426,13 @@ export default function Fatiha() {
       {/* Live dock */}
       {ready && srOk && (
         <div className="fixed inset-x-0 bottom-16 z-30 px-4 md:bottom-4">
+          {line && (
+            <button onClick={() => line.w !== undefined ? setSheet({ w: line.w }) : line.a !== undefined ? setSheet({ a: line.a }) : setLine(null)} key={line.text}
+              className={`pop mx-auto mb-2 flex w-full max-w-3xl items-center gap-3 rounded-2xl p-3 text-start font-bold shadow-[0_5px_0_rgba(0,0,0,.3)] ${line.ok ? "bg-mint text-night" : "bg-white text-night"}`}>
+              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${line.ok ? "bg-night text-mint" : "bg-pink text-white"}`}><Icon name={line.ok ? "check" : "x"} className="h-4 w-4" /></span>
+              <span className="flex-1">{line.text}</span>{line.w !== undefined && <span className="text-sm text-[#7c3aed]">{ar ? "التفاصيل ←" : "Details →"}</span>}
+            </button>
+          )}
           <div className="glass mx-auto flex max-w-3xl items-center gap-4 bg-[#1b0a52]/95 p-3 sm:p-4">
             {live ? (
               <button onClick={() => eng.current?.stop()} aria-label="Stop" className="relative grid h-16 w-16 shrink-0 place-items-center rounded-full bg-pink shadow-[0_5px_0_#b81d66]">
@@ -407,12 +457,39 @@ export default function Fatiha() {
           </div>
         </div>
       )}
-      {celebrate && (
-        <Celebration stars={celebrate.stars} onRetry={() => { setCelebrate(null); start(); }}
-          rows={[{ label: ar ? "النتيجة" : "Score", value: `${celebrate.score}%` }, { label: ar ? "الآيات" : "Ayat checked", value: `${reached.length}/7` }, { label: "XP", value: `+${celebrate.stars * 10 + 5}` }]}>
-          <button onClick={() => setCelebrate(null)} className="btn btn-glass mt-4 w-full">{ar ? "عرض التصحيح المفصّل" : "See the detailed corrections"}</button>
-        </Celebration>
-      )}
+      {sheet && (() => {
+        const w = sheet.w !== undefined ? WORDS[sheet.w] : null, mk = sheet.w !== undefined ? marks[sheet.w] : null;
+        const a = w ? w.a : sheet.a!, r = results[a];
+        return (
+          <div className="fixed inset-0 z-50 flex items-end bg-night/60" onClick={() => setSheet(null)}>
+            <div onClick={(e) => e.stopPropagation()} className={`pop mx-auto w-full max-w-2xl rounded-t-[2rem] p-5 pb-8 text-night ${mk ? (mk.kind === "unclear" ? "bg-[#fff4d6]" : mk.kind === "madd" ? "bg-[#ffe6d5]" : "bg-[#ffe1ee]") : "bg-white"}`}>
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2 text-lg font-extrabold">
+                  <span className={`grid h-8 w-8 place-items-center rounded-full ${mk ? "bg-pink text-white" : "bg-night text-sun"}`}><Icon name={mk ? "x" : "book"} className="h-4 w-4" /></span>
+                  {mk ? KIND[mk.kind][0].toUpperCase() + KIND[mk.kind].slice(1) : ar ? `الآية ${a + 1}` : `Ayah ${a + 1}`}
+                </span>
+                <span className="text-sm font-bold text-night/60">{ar ? `الآية ${a + 1}` : `Ayah ${a + 1}`}{r ? ` · ${r.score}%` : ""}</span>
+              </div>
+              {w && mk && (
+                <>
+                  <div className="quran my-2 text-center text-6xl leading-[1.8]" dir="rtl">{w.segs.map((x, k) => <span key={k} className={x.c} style={{ filter: "brightness(.75)" }}>{x.t}</span>)}</div>
+                  <p className="text-lg font-bold">{mk.text}</p>
+                </>
+              )}
+              {!w && r && (
+                <ul className="mt-3 grid gap-2">{r.checks.map((c) => (
+                  <li key={c.label} className="flex gap-2"><span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md ${c.ok ? "bg-mint" : c.warn ? "bg-sun" : "bg-pink text-white"}`}><Icon name={c.ok ? "check" : "x"} className="h-4 w-4" /></span><span><b>{c.label}:</b> {c.detail}</span></li>
+                ))}</ul>
+              )}
+              <div className="mt-4 flex flex-wrap gap-2">
+                {w && <button onClick={() => playAlafasyWord(w.a, IDX[w.a].indexOf(sheet.w!))} className="btn btn-sun"><Icon name="play" className="h-5 w-5" />{ar ? "اسمعها من العفاسي" : "Hear Alafasy say it"}</button>}
+                {!w && <button onClick={() => new Audio(ALAFASY[a].url).play().catch(() => {})} className="btn btn-sun"><Icon name="play" className="h-5 w-5" />{ar ? "اسمع الآية" : "Hear the ayah"}</button>}
+                <button onClick={() => setSheet(null)} className="btn flex-1 bg-night text-white">{ar ? "فهمت" : "Got it"}</button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

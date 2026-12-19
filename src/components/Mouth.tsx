@@ -19,8 +19,25 @@ const ease = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 
 
 const cx = 100, cy = 78;
 
-export default function Mouth({ shape, animate = true, className = "w-48", live }: { shape: Shape; animate?: boolean; className?: string; live?: number }) {
+/** One step of a demo sequence: a shape (or relaxed lips) held for `ms`, with an optional caption. */
+export type MouthFrame = { s: Shape | "rest"; ms: number; cap?: string; voice?: boolean };
+const PS = (s: Shape | "rest") => (s === "rest" ? REST : SHAPES[s]);
+
+export default function Mouth({ shape, animate = true, className = "w-48", live, frames }: { shape: Shape; animate?: boolean; className?: string; live?: number; frames?: MouthFrame[] }) {
   const [t, setT] = useState(animate ? 0 : 1);
+  const [fr, setFr] = useState({ i: 0, k: 1 });
+  useEffect(() => {
+    if (!frames?.length) return;
+    let raf = 0; const t0 = performance.now(); const total = frames.reduce((x, f) => x + f.ms, 0);
+    const loop = (now: number) => {
+      let c = (now - t0) % total, i = 0;
+      while (c >= frames[i].ms) { c -= frames[i].ms; i++; }
+      setFr({ i, k: ease(Math.min(1, c / Math.min(260, frames[i].ms * 0.5))) });
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [frames]);
   useEffect(() => {
     if (!animate) { setT(1); return; }
     let raf = 0; const t0 = performance.now();
@@ -32,8 +49,10 @@ export default function Mouth({ shape, animate = true, className = "w-48", live 
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [animate, shape]);
-  const k = live ?? t;
-  const p = lerp(REST, SHAPES[shape], k);
+  const cur = frames?.[fr.i], prev = frames?.[(fr.i - 1 + (frames?.length ?? 1)) % (frames?.length ?? 1)];
+  const k = cur ? fr.k : live ?? t;
+  const cs: Shape | "rest" = cur ? cur.s : shape;
+  const p = cur && prev ? lerp(PS(prev.s), PS(cur.s), k) : lerp(REST, SHAPES[shape], k);
   const L = cx - p.w, R = cx + p.w;
   const top = cy - p.ot, bot = cy + p.ob;
   // outer contour: upper lip with cupid's bow, then lower lip
@@ -44,7 +63,7 @@ export default function Mouth({ shape, animate = true, className = "w-48", live 
   const opening = `M${cx - wi} ${cy} C${cx - wi} ${cy - p.ot * e} ${cx - wi * e} ${top} ${cx} ${top} C${cx + wi * e} ${top} ${cx + wi} ${cy - p.ot * e} ${cx + wi} ${cy} C${cx + wi} ${cy + p.ob * e} ${cx + wi * e} ${bot} ${cx} ${bot} C${cx - wi * e} ${bot} ${cx - wi} ${cy + p.ob * e} ${cx - wi} ${cy}Z`;
   const open = p.ot + p.ob > 1.5;
   const arrowsOn = k > 0.85;
-  return (
+  const svg = (
     <svg viewBox="0 0 200 160" className={className} role="img" aria-label={`Mouth shape: ${shape}`}>
       <defs>
         <radialGradient id="skin" cx="50%" cy="40%" r="70%"><stop offset="0" stopColor="#f8d4b4" /><stop offset="1" stopColor="#e2a985" /></radialGradient>
@@ -84,15 +103,25 @@ export default function Mouth({ shape, animate = true, className = "w-48", live 
       )}
       {/* movement arrows */}
       <g opacity={arrowsOn ? 1 : 0} style={{ transition: "opacity .25s" }} stroke="#ffc83d" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" fill="none">
-        {shape === "open" && <path d="M100 126 v20 m-8 -8 l8 8 l8 -8" />}
-        {(shape === "round" || shape === "ishmam") && <><path d="M30 78 h22 m-8 -8 l8 8 l-8 8" /><path d="M170 78 h-22 m8 -8 l-8 8 l8 8" /></>}
-        {shape === "spread" && <><path d="M36 78 h-22 m8 -8 l-8 8 l8 8" /><path d="M164 78 h22 m-8 -8 l8 8 l-8 8" /></>}
-        {shape === "close" && <><path d="M100 34 v16 m-7 -7 l7 7 l7 -7" /><path d="M100 124 v-16 m-7 7 l7 -7 l7 7" /></>}
-        {shape === "fa" && <path d="M128 112 q12 -14 -6 -26 m2 9 l-2 -9 l9 1" />}
+        {cs === "open" && <path d="M100 126 v20 m-8 -8 l8 8 l8 -8" />}
+        {(cs === "round" || cs === "ishmam") && <><path d="M30 78 h22 m-8 -8 l8 8 l-8 8" /><path d="M170 78 h-22 m8 -8 l-8 8 l8 8" /></>}
+        {cs === "spread" && <><path d="M36 78 h-22 m8 -8 l-8 8 l8 8" /><path d="M164 78 h22 m-8 -8 l8 8 l-8 8" /></>}
+        {cs === "close" && <><path d="M100 34 v16 m-7 -7 l7 7 l7 -7" /><path d="M100 124 v-16 m-7 7 l7 -7 l7 7" /></>}
+        {cs === "fa" && <path d="M128 112 q12 -14 -6 -26 m2 9 l-2 -9 l9 1" />}
       </g>
-      {shape === "ishmam" && arrowsOn && (
+      {cs === "ishmam" && arrowsOn && (
         <g transform="translate(150 118)"><circle r="16" fill="#14053f" /><path d="M-8 -4 h5 l6 -6 v20 l-6 -6 h-5z" fill="#fff" /><path d="M6 -6 l8 12 M14 -6 l-8 12" stroke="#ff4fa0" strokeWidth="3" strokeLinecap="round" /></g>
       )}
     </svg>
+  );
+  if (!cur) return svg;
+  return (
+    <div className="grid justify-items-center">
+      {svg}
+      <div className={`mt-1 flex min-h-9 items-center gap-2 rounded-full px-4 py-1 text-lg font-extrabold transition ${cur.voice ? "bg-sun text-night" : cur.s === "rest" ? "bg-white/10 text-lilac" : "bg-grape text-white"}`}>
+        <span className="text-xs">{cur.voice ? "🔊" : cur.s === "rest" ? "" : "🤫"}</span><span className="quran-ish">{cur.cap ?? ""}</span>
+      </div>
+      <div className="mt-2 flex w-full max-w-xs gap-1">{frames!.map((f, i) => <span key={i} className={`h-1.5 rounded-full ${i === fr.i ? "bg-sun" : "bg-white/20"}`} style={{ flexGrow: f.ms }} />)}</div>
+    </div>
   );
 }

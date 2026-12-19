@@ -1,14 +1,14 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { audioUrl, ayah, level, LEVELS, UNITS, type MirrorLevel, type Feature } from "@/data/lessons";
 import { drawMouth, failing, features, loadFaceLandmarker, resetMouthBox, type Baseline, type Features } from "@/lib/face";
 import { openMic } from "@/lib/audio";
 import { useLang } from "@/lib/i18n";
 import { alreadyGranted } from "@/lib/perm";
 import { award } from "@/lib/progress";
-import Mouth from "@/components/Mouth";
+import Mouth, { type MouthFrame } from "@/components/Mouth";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import Celebration from "@/components/Celebration";
 import { Icon } from "@/components/Icons";
@@ -18,6 +18,29 @@ const LABEL: Record<Feature, { en: string; ar: string }> = {
   lipGap: { en: "Lip gap", ar: "انفراج الشفتين" }, rollLower: { en: "Lower lip in", ar: "الشفة السفلى للداخل" }, tuck: { en: "Lower lip under teeth", ar: "الشفة تحت الأسنان" },
 };
 type Phase = "gate" | "loading" | "calib" | "live" | "done";
+
+// Ishmam in تَأْمَ۫نَّا (Yusuf 12:11), taught in three separate parts. Alafasy word timings from quran.com.
+const CLIP = "https://verses.quran.com/Alafasy/mp3/012011.mp3";
+const WORD: [number, number] = [5480, 7660], PHRASE: [number, number] = [4130, 7660];
+type Part = { title: string; mode: string; voice: boolean; clip: [number, number]; clipLabel: string; todo: string[]; frames: MouthFrame[] };
+const ishmamParts = (ar: boolean): Part[] => [
+  { title: ar ? "الجزء ١: «تَأْمَـ» بصوت" : "Part 1: say «ta'ma»", mode: ar ? "بصوت" : "Out loud", voice: true, clip: [5480, 6430], clipLabel: ar ? "استمع «تَأْمَـ»" : "Hear «ta'ma»",
+    todo: ar ? ["قل «تَأْمَـ» بوضوح ثم توقّف.", "أطبق شفتيك لحظة على الميم.", "لا تضمّ شفتيك هنا، فالضم في الجزء ٢."] : ["Say «ta'ma» (تَأْمَـ) clearly, then stop.", "Press your lips together for a moment on the م (m).", "Don't round your lips yet. That's part 2."],
+    frames: [{ s: "rest", ms: 600 }, { s: "open", ms: 380, cap: "تَـ", voice: true }, { s: "rest", ms: 260, cap: "أْ", voice: true }, { s: "close", ms: 320, cap: "مـ", voice: true }, { s: "open", ms: 520, cap: "ـَ", voice: true }, { s: "rest", ms: 900, cap: ar ? "توقّف" : "stop" }] },
+  { title: ar ? "الجزء ٢: ضمّ الشفتين بصمت" : "Part 2: round your lips silently", mode: ar ? "بلا صوت" : "Silent", voice: false, clip: WORD, clipLabel: ar ? "استمع للكلمة (الضمّ لا يُسمع)" : "Hear the word (the rounding is silent)",
+    todo: ar ? ["قدّم شفتيك في دائرة صغيرة كأنك تطفئ شمعة.", "بلا أي صوت، ولا همس.", "ثبّت حتى يمتلئ الشريط (ثانية تقريبًا)."] : ["Push your lips forward into a small circle, like blowing out a candle.", "Make NO sound at all, not even a whisper.", "Hold it until the bar fills (about 1 second)."],
+    frames: [{ s: "rest", ms: 700 }, { s: "ishmam", ms: 1600, cap: ar ? "◯ بلا صوت" : "◯ no sound" }, { s: "rest", ms: 800 }] },
+  { title: ar ? "الجزء ٣: «ـنَّا» بصوت" : "Part 3: say «nnaa»", mode: ar ? "بصوت" : "Out loud", voice: true, clip: [6380, 7660], clipLabel: ar ? "استمع «ـنَّا»" : "Hear «nnaa»",
+    todo: ar ? ["أرخِ شفتيك من الضم.", "غُنّ النون المشددة من الأنف حركتين.", "ثم أكمل «نَا»."] : ["Release your lips from the circle.", "Hum the doubled ن through your nose for 2 counts (ghunnah).", "Then finish «naa»."],
+    frames: [{ s: "ishmam", ms: 500, cap: "◯" }, { s: "rest", ms: 350, cap: ar ? "أرخِ" : "release" }, { s: "rest", ms: 850, cap: ar ? "نّـ غنّة" : "nn… hum", voice: true }, { s: "open", ms: 700, cap: "ـنَا", voice: true }, { s: "rest", ms: 700 }] },
+];
+let clipAudio: HTMLAudioElement | null = null;
+function playClip([a, b]: [number, number]) {
+  clipAudio?.pause();
+  const au = new Audio(CLIP); clipAudio = au;
+  au.addEventListener("loadedmetadata", () => { au.currentTime = a / 1000; au.play().catch(() => {}); });
+  au.addEventListener("timeupdate", () => { if (au.currentTime * 1000 >= b) au.pause(); });
+}
 
 export default function MirrorPage() {
   const { id } = useParams<{ id: string }>();
@@ -32,7 +55,11 @@ export default function MirrorPage() {
   const [hint, setHint] = useState<{ text: string; bad?: boolean }>({ text: "" });
   const [hold, setHold] = useState(0);
   const [mic, setMic] = useState<{ quiet: boolean; hiss: boolean } | null>(null);
-  const [step, setStep] = useState(0);
+  const [part, setPart] = useState(0);
+  const [wrong, setWrong] = useState<string | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
+  const [demoKey, setDemoKey] = useState(0);
+  const parts = useMemo(() => ishmamParts(lang === "ar"), [lang]);
   const [result, setResult] = useState<{ stars: number; secs: number; tries: number } | null>(null);
   const [calib, setCalib] = useState(0);
   const streams = useRef<{ stop: () => void } | null>(null);
@@ -65,7 +92,7 @@ export default function MirrorPage() {
     const v = video.current!; v.srcObject = cam; await v.play();
     const c = canvas.current!; c.width = 640; c.height = 480;
     const ctx = c.getContext("2d")!;
-    resetMouthBox(); setHold(0); setStep(0); setResult(null);
+    resetMouthBox(); setHold(0); setPart(0); setWrong(null); setFlash(null); setResult(null);
     let alive = true, raf = 0, last = performance.now();
     const t0 = performance.now();
     // calibration
@@ -73,13 +100,15 @@ export default function MirrorPage() {
     let noise = 0, nN = 0, liveStart = 0;
     // scoring state
     let held = 0, tries = 1;
-    // ishmam sequence state
-    let st = 0, voicedMs = 0, quietMs = 0, roundQuiet = 0, roundLoud = 0, since = 0;
+    // ishmam: three separate parts, each judged on its own
+    let ip = 0, pauseUntil = 0;
+    const fresh = (t: number) => ({ voiced: 0, quietAfter: 0, roundV: 0, closed: false, roundQuiet: 0, roundLoud: 0, talk: 0, best: 0, jaw: 0, t0: t });
+    let at = fresh(performance.now());
     setPhase("calib");
     const stop = () => { alive = false; cancelAnimationFrame(raf); cam.getTracks().forEach((x) => x.stop()); m?.close(); };
     streams.current = { stop };
     const finish = (secs: number) => {
-      const stars = isIshmam ? (tries <= 1 ? 3 : tries <= 3 ? 2 : 1) : secs <= 6 ? 3 : secs <= 12 ? 2 : 1;
+      const stars = isIshmam ? (tries <= 1 ? 3 : tries <= 4 ? 2 : 1) : secs <= 6 ? 3 : secs <= 12 ? 2 : 1;
       award(l!.id, stars); setResult({ stars, secs, tries }); setPhase("done"); stop();
     };
     const loop = () => {
@@ -111,25 +140,57 @@ export default function MirrorPage() {
         const shapeOk = bad.length === 0;
         let ok = shapeOk;
         if (isIshmam) {
-          // 1) voice "ta'ma"  2) silent rounding  3) voice "nnaa"
-          if (!quiet) { voicedMs += dt; quietMs = 0; } else { quietMs += dt; }
-          if (st === 0) {
-            setHint({ text: ar ? "١) قل «تَأْمَـ» بصوت واضح" : "1) Say \"ta'ma…\" out loud" });
-            if (voicedMs > 250 && quiet) { st = 1; since = now; roundQuiet = 0; roundLoud = 0; setStep(1); }
-          } else if (st === 1) {
-            if (shapeOk && quiet) roundQuiet += dt; else roundQuiet = Math.max(0, roundQuiet - dt);
-            if (shapeOk && !quiet) roundLoud += dt;
-            setHint({ text: ar ? "٢) الآن ضمّ شفتيك بصمت!" : "2) Now round your lips silently!" });
-            if (roundLoud > 300) { tries++; st = 0; voicedMs = 0; setStep(0); setHint({ bad: true, text: ar ? "سمعنا صوتًا أثناء الضم. هذا رَوْم أو ضمة، والإشمام بلا صوت. حاول مجددًا." : "We heard sound while you rounded. That's like a damma (rawm). Ishmam is silent. Try again." }); }
-            else if (roundQuiet >= l!.holdMs) { st = 2; since = now; voicedMs = 0; setStep(2); }
-            else if (now - since > 3000) { tries++; st = 0; voicedMs = 0; setStep(0); setHint({ bad: true, text: ar ? "نسيت ضمّ الشفتين بعد «تَأْمَـ». حاول مجددًا." : "You forgot the silent lip rounding after \"ta'ma\". Try again." }); }
-          } else if (st === 2) {
-            setHint({ text: ar ? "٣) أكمل «نَّا»" : "3) Finish with \"nnaa\"" });
-            if (voicedMs > 200) { finish((now - liveStart) / 1000); return; }
-            if (now - since > 2500) { tries++; st = 0; voicedMs = 0; setStep(0); setHint({ bad: true, text: ar ? "أكمل الكلمة بـ«نَّا» بعد الإشمام." : "Finish the word with \"nnaa\" after the rounding." }); }
+          const fail = (text: string, short: string) => { tries++; setWrong(text); setHint({ bad: true, text: short }); at = fresh(now); pauseUntil = now + 900; };
+          const pass = () => {
+            setWrong(null); setFlash(ar ? `أحسنت! الجزء ${ip + 1} ✓` : `Part ${ip + 1} done ✓`); setTimeout(() => setFlash(null), 1500);
+            ip++; at = fresh(now); pauseUntil = now + 1600;
+            if (ip >= 3) { finish((now - liveStart) / 1000); return true; }
+            setPart(ip); setDemoKey((k) => k + 1); return false;
+          };
+          ok = false;
+          if (now >= pauseUntil) {
+            if (ip === 0 || ip === 2) {
+              // out-loud parts
+              if (!quiet) { at.voiced += dt; at.quietAfter = 0; if (shapeOk) at.roundV += dt; }
+              else if (at.voiced > 0) at.quietAfter += dt;
+              if (ip === 0 && at.voiced > 100 && at.quietAfter < 200 && f.lipGap < 0.04) at.closed = true;
+              ok = !quiet && !shapeOk;
+              setHint({ text: ip === 0 ? (at.voiced ? (ar ? "…ثم توقّف" : "…then stop") : (ar ? "قل «تَأْمَـ» بصوت ثم توقّف" : "Say «ta'ma» out loud, then stop")) : (at.voiced ? (ar ? "غُنّ… ثم «نَا»" : "Hum… then «naa»") : (ar ? "أرخِ شفتيك وقل «ـنَّا»" : "Release your lips and say «nnaa»")) });
+              setHold((ip + Math.min(0.9, at.voiced / (ip === 0 ? 600 : 1000))) / 3);
+              if (at.voiced > 0 && at.quietAfter >= 550) {
+                const roundShare = at.roundV / at.voiced;
+                if (ip === 0) {
+                  if (at.voiced < 300) fail(ar ? "كان قصيرًا جدًا. قل «تَأْمَـ» كاملة: تَـ + أْ + مَـ." : "That was too short. Say the whole «ta'ma»: ta + ' + ma.", ar ? "قصير جدًا" : "Too short");
+                  else if (at.voiced > 2600) fail(ar ? "قل «تَأْمَـ» فقط ثم توقّف. «ـنَّا» في الجزء ٣." : "Say only «ta'ma», then stop. «nnaa» comes in part 3.", ar ? "طويل جدًا" : "Too long");
+                  else if (roundShare > 0.45) fail(ar ? "كانت شفتاك مضمومتين أثناء «تَأْمَـ». اتركهما طبيعيتين هنا، فالضم يأتي بعد التوقف في الجزء ٢." : "Your lips were already rounded while saying «ta'ma». Keep them natural here. The rounding comes after you stop, in part 2.", ar ? "ضممت مبكرًا" : "Rounded too early");
+                  else if (!at.closed) fail(ar ? "لم أرَ شفتيك تنطبقان على ميم «تَأْمَـ». أطبقهما لحظة على الميم." : "I didn't see your lips close on the م of «ta'ma». Press both lips together for a moment on the m.", ar ? "أطبق الشفتين على الميم" : "Close your lips on the م");
+                  else if (pass()) return;
+                } else {
+                  if (at.voiced < 650) fail(ar ? "قصير. النون مشددة (نّ): غُنّها من الأنف حركتين ثم قل «نَا»." : "Too short. The ن is doubled (نّ): hum it through your nose for 2 counts, then say «naa».", ar ? "أطل الغنّة" : "Hold the ghunnah longer");
+                  else if (roundShare > 0.5) fail(ar ? "بقيت شفتاك مضمومتين أثناء «ـنَّا». أرخِهما أولًا، فالضم إشارة صامتة فقط والنون تُنطق عادية." : "Your lips stayed rounded while saying «nnaa». Release them first. The rounding is only a silent sign; the nun is said normally.", ar ? "أرخِ الشفتين" : "Release your lips");
+                  else if (pass()) return;
+                }
+              }
+            } else {
+              // the silent part: lips round, no sound
+              if (shapeOk && quiet) at.roundQuiet += dt; else at.roundQuiet = Math.max(0, at.roundQuiet - dt * 0.6);
+              if (shapeOk && !quiet) at.roundLoud += dt;
+              if (!shapeOk && !quiet) at.talk += dt;
+              at.best = Math.max(at.best, f.pucker);
+              if (f.jawOpen > 0.35) at.jaw += dt;
+              const need = l!.conds[0].min ?? 0.32;
+              ok = shapeOk && quiet;
+              setHint({ text: !quiet ? (ar ? "صه! لا صوت في هذا الجزء" : "Shh! No sound in this part") : shapeOk ? (ar ? "ثبّت… بصمت ✓" : "Hold it… silently ✓") : f.jawOpen > 0.35 ? (ar ? "أغلق فمك أكثر وقدّم الشفتين فقط" : "Close your mouth more, push only the lips forward") : (ar ? `ضمّ أكثر: ${Math.round((f.pucker / need) * 100)}٪` : `Round more: ${Math.round((f.pucker / need) * 100)}%`) });
+              setHold((1 + Math.min(1, at.roundQuiet / 700)) / 3);
+              if (at.roundQuiet >= 700) { if (pass()) return; }
+              else if (at.roundLoud > 350) fail(ar ? "سمعنا صوتًا وشفتاك مضمومتان. الضم مع الصوت يسمّى «الرَّوْم»، أما الإشمام فضمّ للشفتين فقط بلا أي صوت." : "We heard sound while your lips were rounded. Rounding with sound is rawm (a faint damma), not ishmam. Ishmam is the lips only, completely silent.", ar ? "كان هناك صوت" : "There was sound");
+              else if (at.talk > 700) fail(ar ? "تكلّمت في هذا الجزء. الجزء ٢ بلا صوت إطلاقًا: ضمّ شفتيك فقط." : "You spoke in this part. Part 2 has no sound at all: just round your lips.", ar ? "بلا صوت!" : "No sound!");
+              else if (now - at.t0 > 7000) {
+                if (at.jaw > 2500) fail(ar ? "كان فمك مفتوحًا. أبقِ أسنانك شبه متلاصقة وقدّم الشفتين إلى الأمام فقط." : "Your mouth was open. Keep your teeth almost together and push only your lips forward.", ar ? "الفم مفتوح" : "Mouth open");
+                else fail(ar ? `وصل ضمّ شفتيك إلى ${Math.round((at.best / need) * 100)}٪ فقط من المطلوب. قدّمهما أكثر في دائرة صغيرة كأنك تقول «أو» بلا صوت.` : `Your lips reached only ${Math.round((at.best / need) * 100)}% of the rounding needed. Push them further forward into a small circle, like a silent "oo".`, ar ? "ضمّ أكثر" : "Round more");
+              }
+            }
           }
-          ok = st === 1 ? shapeOk && quiet : st === 2;
-          setHold(st / 3 + (st === 1 ? Math.min(1, roundQuiet / l!.holdMs) / 3 : 0));
         } else {
           if (l!.hiss) ok = shapeOk && hiss;
           held = ok ? held + dt : Math.max(0, held - dt * 0.5);
@@ -145,7 +206,7 @@ export default function MirrorPage() {
   }
 
   const restart = () => { setPhase("gate"); setPerm("ask"); setFeat(null); };
-  const steps = [ar ? "تَأْمَـ" : "ta'ma", ar ? "ضمّ بصمت" : "silent round", ar ? "نَّا" : "nnaa"];
+  const P = parts[Math.min(part, 2)];
 
   return (
     <div className="pt-5">
@@ -180,18 +241,27 @@ export default function MirrorPage() {
               )}
             </div>
             {isIshmam ? (
-              <div className="glass mt-4 p-4 text-center">
-                <div className="text-sm font-extrabold text-lilac">{ar ? "قلها مرة واحدة متصلة:" : "Say it in one smooth go:"}</div>
-                <div className="quran mt-1 flex items-center justify-center gap-1 text-5xl leading-[1.8]" dir="rtl">
-                  {["تَأْمَـ", "", "ـنَّا"].map((t, k) => (
-                    <span key={k} className={`rounded-2xl px-3 transition ${step > k ? "bg-mint/30 text-mint" : step === k ? "bg-sun text-night bob" : "text-white/50"}`}>
-                      {k === 1 ? <span className="font-sans text-2xl font-extrabold">{steps[1]} ◯</span> : t}
-                    </span>
+              <div className="glass mt-4 p-4">
+                <div className="grid grid-cols-3 gap-2">
+                  {parts.map((x, k) => (
+                    <div key={k} className={`rounded-2xl p-2 text-center text-xs font-extrabold transition ${phase === "done" || k < part ? "bg-mint text-night" : k === part ? "bg-sun text-night" : "bg-white/10 text-lilac"}`}>
+                      <div className="quran text-2xl leading-tight">{k === 0 ? "تَأْمَـ" : k === 1 ? "◯" : "ـنَّا"}</div>{k < part ? "✓ " : ""}{x.mode}
+                    </div>
                   ))}
                 </div>
-                <div className="mt-2 grid grid-cols-3 gap-2 text-xs font-bold text-lilac">
-                  <span>{ar ? "١. بصوت" : "1. Out loud"}</span><span>{ar ? "٢. شفتان مضمومتان بلا صوت" : "2. Lips round, NO sound"}</span><span>{ar ? "٣. بصوت" : "3. Out loud"}</span>
+                <h2 className="mt-3 text-xl font-extrabold">{P.title}</h2>
+                <div className="quran my-1 text-center text-5xl leading-[1.7]" dir="rtl">
+                  <span className={part === 0 ? "text-sun" : "text-white/30"}>تَأْمَـ</span>{part === 1 && <span className="mx-2 align-middle font-sans text-3xl text-sun">◯🤫</span>}<span className={part === 2 ? "text-sun" : "text-white/30"}>ـنَّا</span>
                 </div>
+                <ol className="grid gap-1.5">{P.todo.map((t, i) => <li key={t} className="flex gap-2 text-sm font-bold"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white/15 text-xs">{i + 1}</span>{t}</li>)}</ol>
+                {flash && <div className="pop mt-3 rounded-2xl bg-mint p-3 text-center font-extrabold text-night">{flash}</div>}
+                {wrong && !flash && (
+                  <div className="pop mt-3 rounded-2xl border-2 border-pink bg-pink/15 p-3">
+                    <div className="flex items-center gap-2 font-extrabold text-pink"><Icon name="x" className="h-5 w-5" />{ar ? "ما الخطأ؟" : "What went wrong"}</div>
+                    <p className="mt-1 text-sm font-bold">{wrong}</p>
+                    <p className="mt-1 text-xs text-lilac">{ar ? `أعد الجزء ${part + 1} فقط، ولا داعي للبدء من جديد.` : `Just try part ${part + 1} again. No need to start over.`}</p>
+                  </div>
+                )}
               </div>
             ) : (
               <ol className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -203,12 +273,31 @@ export default function MirrorPage() {
             )}
           </div>
           <div className="grid content-start gap-4">
+            {isIshmam ? (
+              <>
+                <div className="glass p-4 text-center">
+                  <h2 className="text-sm font-extrabold text-lilac">{ar ? `شاهد ثم قلّد: الجزء ${part + 1}` : `Watch, then copy: part ${part + 1}`}</h2>
+                  <Mouth key={`${part}-${demoKey}`} shape="ishmam" frames={P.frames} className="w-56" />
+                  <button onClick={() => { playClip(P.clip); setDemoKey((k) => k + 1); }} className="btn btn-glass mt-3 text-sm"><Icon name="play" className="h-4 w-4" />{P.clipLabel}</button>
+                </div>
+                <div className="glass p-4 text-center">
+                  <div className="text-xs font-bold text-lilac">{ar ? "سورة يوسف ١٢:١١ (جزء من الآية)" : "Surah Yusuf 12:11 (part of the ayah)"}</div>
+                  <p className="quran mt-1 text-3xl leading-[1.9]" dir="rtl"><span className="text-white/60">مَا لَكَ لَا </span><span className="rounded-xl bg-sun/20 px-2 text-sun">تَأْمَ۫نَّا</span></p>
+                  <div className="mt-2 flex justify-center gap-2">
+                    <button onClick={() => playClip(WORD)} className="btn btn-sun text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "الكلمة" : "The word"}</button>
+                    <button onClick={() => playClip(PHRASE)} className="btn btn-glass text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "مع ما قبلها" : "In context"}</button>
+                  </div>
+                  <p className="mt-3 text-start text-sm text-lilac">{ar ? "أصلها «تَأْمَنُنَا» بنونين، أُدغمت الأولى في الثانية. الإشمام: ضمّ الشفتين بلا صوت إشارةً إلى ضمة النون الأولى المحذوفة. القارئ: مشاري العفاسي." : "The word was originally «ta'manunā» with two nuns, merged into one doubled nun. Ishmam means rounding the lips with no sound, as a sign of the first nun's lost damma. Reciter: Mishary Alafasy."}</p>
+                </div>
+              </>
+            ) : (
             <div className="glass p-4 text-center">
               <h2 className="text-sm font-extrabold text-lilac">{ar ? "الشكل المطلوب" : "Target shape"}</h2>
               <div className="grid place-items-center"><Mouth shape={l.shape} className="w-60" /></div>
               <p className="mt-1 text-sm">{l.how[lang]}</p>
               {l.ayah && <div className="mt-3 rounded-2xl bg-white/10 p-3"><p className="quran text-2xl">{ayah(l.ayah)}</p><audio controls src={audioUrl(l.ayah)} className="mt-2 w-full" preload="none" /></div>}
             </div>
+            )}
             {feat && phase === "live" && (
               <div className="glass grid gap-3 p-4">
                 {l.conds.map((c) => {
