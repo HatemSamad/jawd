@@ -1,7 +1,7 @@
 // Server-only client for Nebius Token Factory (OpenAI-compatible). Never import from client components.
 import OpenAI from "openai";
 
-export const NEBIUS_MODEL = process.env.NEBIUS_MODEL ?? "meta-llama/Llama-3.3-70B-Instruct";
+export const NEBIUS_MODEL = process.env.NEBIUS_MODEL ?? "Qwen/Qwen3-30B-A3B-Instruct-2507";
 
 export function nebius() {
   const apiKey = process.env.NEBIUS_API_KEY;
