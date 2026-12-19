@@ -216,101 +216,83 @@ export default function MakharijMap() {
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-col gap-3 lg:max-h-[calc(100dvh-190px)] lg:overflow-y-auto">
-        <div className="glass grid grid-cols-2 gap-2 p-3" role="group" aria-label={t("makharij")}>
-          <button
-            type="button"
-            aria-pressed={area === null}
-            onClick={() => chooseArea(null)}
-            className={`btn ${area === null ? "btn-sun" : "btn-glass"} min-h-9 justify-start px-3 py-1 text-xs`}
-          >
-            {LABELS.all[lang]}
+      <div className="flex min-w-0 flex-col gap-3 lg:max-h-[calc(100dvh-170px)] lg:overflow-y-auto lg:pe-1">
+        {/* Area tabs */}
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label={t("makharij")}>
+          <button type="button" aria-pressed={area === null} onClick={() => chooseArea(null)}
+            className={`shrink-0 rounded-2xl border-2 px-4 py-2 text-sm font-bold transition ${area === null ? "border-sun bg-sun text-night" : "border-white/15 bg-white/5 text-lilac hover:bg-white/10"}`}>
+            {LABELS.all[lang]} <span className="opacity-70">· 17</span>
           </button>
-          {AREA_KEYS.map((a) => (
-            <button
-              key={a}
-              type="button"
-              aria-pressed={area === a}
-              onClick={() => chooseArea(area === a ? null : a)}
-              className={`btn ${area === a ? "btn-sun" : "btn-glass"} min-h-9 justify-start gap-2 px-3 py-1 text-xs`}
-            >
-              <span className="h-3 w-3 rounded-full" style={{ background: AREAS[a].color, border: `1.5px solid ${LILAC}` }} />
-              {AREAS[a].name[lang]}
-            </button>
-          ))}
-          {(area || selectedId) && <button type="button" onClick={resetView} className="btn btn-glass min-h-9 px-3 py-1 text-xs">↺ {LABELS.reset[lang]}</button>}
+          {AREA_KEYS.map((a) => {
+            const on = area === a, n = MAKHARIJ.filter((m) => m.area === a).length, c = AREAS[a].color;
+            return (
+              <button key={a} type="button" aria-pressed={on} onClick={() => chooseArea(on ? null : a)}
+                className="flex shrink-0 items-center gap-2 rounded-2xl border-2 px-3 py-1.5 text-start transition hover:bg-white/10"
+                style={{ borderColor: on ? c : "#ffffff26", background: on ? `${c}26` : "#ffffff0d" }}>
+                <span className="h-2.5 w-2.5 rounded-full" style={{ background: c, boxShadow: on ? `0 0 10px ${c}` : undefined }} />
+                <span className="leading-tight">
+                  <span className="block text-sm font-bold text-white">{AREAS[a].name[lang].replace(/ \(.*\)/, "")}</span>
+                  <span className="block text-[11px] text-lilac"><span className="quran" style={{ lineHeight: 1 }}>{AREAS[a].name.ar}</span> · {n}</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        <div className="glass p-4" aria-live="polite">
-          {selected ? (
-            <>
-              <p className="text-sm font-semibold" style={{ color: LILAC }}>
-                {LABELS.area[lang]}: {AREAS[selected.area].name[lang]}
-              </p>
-              <div className="mt-3 flex flex-wrap justify-center gap-3" dir="rtl" role="group" aria-label={LABELS.letters[lang]}>
-                {tiles.map((l) => {
-                  const on = letter === l;
-                  return (
-                    <button
-                      key={l}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => setLetter(on ? null : l)}
-                      className="flex h-20 min-w-20 items-center justify-center rounded-2xl border px-3 text-6xl leading-none transition-colors"
-                      style={{
-                        fontFamily: "var(--font-quran)",
-                        color: on ? "#3a1400" : "#fff",
-                        background: on ? GOLD : "#ffffff14",
-                        borderColor: on ? GOLD : "#ffffff30",
-                      }}
-                    >
-                      <span style={{ lineHeight: 1.8 }}>{l}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <h2 className="mt-4 text-xl font-bold text-white">
-                {selected.name[lang]}
-              </h2>
-              <p className="mt-2 text-white/85">{selected.desc[lang]}</p>
-              {selected.practice && (
-                <Link href={`/mirror/${selected.practice}`} className="btn btn-sun mt-4">
-                  {t("practise")}
-                </Link>
-              )}
-            </>
-          ) : (
-            <p className="text-white/80">{area ? AREAS[area].name[lang] : LABELS.pickArea[lang]}</p>
-          )}
+        {/* The table: one card per makhraj, grouped by area */}
+        <div className="grid gap-4" aria-live="polite">
+          {(area ? [area] : AREA_KEYS).map((a) => {
+            const c = AREAS[a].color, list = MAKHARIJ.filter((m) => m.area === a);
+            return (
+              <section key={a} className="overflow-hidden rounded-3xl border border-white/10 bg-white/[.04]">
+                <header className="flex items-center justify-between gap-3 px-4 py-3" style={{ background: `linear-gradient(90deg, ${c}33, transparent)` }}>
+                  <div>
+                    <div className="text-xs font-bold tracking-wider uppercase" style={{ color: c }}>{AREAS[a].name[lang]}</div>
+                    <div className="text-sm text-lilac">{list.length} {lang === "ar" ? "مخارج" : list.length === 1 ? "point" : "points"}</div>
+                  </div>
+                  <span className="quran text-3xl text-white" style={{ lineHeight: 1.4 }}>{AREAS[a].name.ar}</span>
+                </header>
+                <ul className="divide-y divide-white/10">
+                  {list.map((m) => {
+                    const on = m.id === selectedId, letters = m.letters.split(/\s+/).filter(Boolean);
+                    return (
+                      <li key={m.id}>
+                        <button type="button" aria-expanded={on} onClick={() => (on ? setSelectedId(null) : choosePoint(m.id))}
+                          className="flex w-full items-center gap-3 px-4 py-3 text-start transition hover:bg-white/5" style={on ? { background: `${c}1f` } : undefined}>
+                          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-extrabold text-night" style={{ background: c }}>{m.id}</span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block font-bold text-white">{m.name[lang]}</span>
+                            {!on && <span className="block truncate text-xs text-lilac">{m.desc[lang]}</span>}
+                          </span>
+                          <span className="quran shrink-0 rounded-xl px-2.5 text-2xl" style={{ color: c, background: `${c}1a`, lineHeight: 1.7 }} dir="rtl">{m.letters}</span>
+                        </button>
+                        {on && (
+                          <div className="pop px-4 pb-4">
+                            <div className="flex flex-wrap justify-center gap-2" dir="rtl" role="group" aria-label={LABELS.letters[lang]}>
+                              {letters.map((l) => {
+                                const sel = letter === l;
+                                return (
+                                  <button key={l} type="button" aria-pressed={sel} onClick={() => setLetter(sel ? null : l)}
+                                    className="grid h-16 min-w-16 place-items-center rounded-2xl border-2 px-3 text-5xl transition"
+                                    style={{ fontFamily: "var(--font-quran)", color: sel ? "#14053f" : "#fff", background: sel ? c : "#ffffff12", borderColor: sel ? c : `${c}55` }}>
+                                    <span style={{ lineHeight: 1.8 }}>{l}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <p className="mt-3 text-[15px] leading-relaxed text-white/90">{m.desc[lang]}</p>
+                            {m.practice && <Link href={`/mirror/${m.practice}`} className="btn btn-sun mt-3 w-full">{t("practise")}</Link>}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            );
+          })}
         </div>
-
-        {area && (
-          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
-            {listed.map((m) => {
-              const on = m.id === selectedId;
-              return (
-                <li key={m.id}>
-                  <button
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => choosePoint(m.id)}
-                    className="glass flex min-h-[56px] w-full items-center gap-3 p-3 text-start"
-                    style={on ? { borderColor: GOLD } : undefined}
-                  >
-                    <span
-                      className="h-3 w-3 shrink-0 rounded-full"
-                      style={{ background: on ? GOLD : AREAS[m.area].color }}
-                    />
-                    <span className="min-w-0 flex-1 text-sm font-semibold text-white">{m.name[lang]}</span>
-                    <span className="text-2xl text-white" style={{ fontFamily: "var(--font-quran)" }} dir="rtl">
-                      {m.letters}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+        {(area || selectedId) && <button type="button" onClick={resetView} className="btn btn-glass min-h-10 self-start px-4 py-1 text-sm">↺ {LABELS.reset[lang]}</button>}
       </div>
     </div>
   );

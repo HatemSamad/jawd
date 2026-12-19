@@ -168,7 +168,13 @@ export default function Fatiha() {
     // record the take so it can be compared with Sheikh Mishary Alafasy afterwards
     const chunks: Blob[] = [];
     let recorder: MediaRecorder | null = null;
-    try { recorder = new MediaRecorder(mic.stream); recorder.ondataavailable = (e) => chunks.push(e.data); recorder.start(); } catch {}
+    // Live word-following via Deepgram nova-3 (the Tajweed project's setup) when configured; Chrome's recogniser otherwise.
+    let dg: WebSocket | null = null, dgOpen = false, dgSent = 0, dgBusy = false, useDG = false;
+    const dgFlush = async () => {
+      if (!dg || !dgOpen || dgBusy) return; dgBusy = true;
+      try { while (dgSent < chunks.length && dg.readyState === 1) dg.send(await chunks[dgSent++].arrayBuffer()); } finally { dgBusy = false; }
+    };
+    try { recorder = new MediaRecorder(mic.stream); recorder.ondataavailable = (e) => { chunks.push(e.data); void dgFlush(); }; recorder.start(100); } catch {}
     const tRec0 = performance.now();
     const wordT: number[] = WORDS.map(() => NaN);
     const range: [number, number][] = AYAT.map(() => [Infinity, 0]);
@@ -263,7 +269,7 @@ export default function Fatiha() {
       if (np <= p) return np;
       const curA = p >= 0 ? WORDS[p].a : 0;
       const lastOfCur = IDX[curA][IDX[curA].length - 1];
-      if (!final) np = Math.min(np, p + 1);
+      if (!final) np = Math.min(np, p + (useDG ? 2 : 1)); // Deepgram does not autocomplete, so it may lead a little
       if (WORDS[np].a > curA) {
         const nowT = performance.now();
         const atEnd = p >= lastOfCur;
@@ -286,9 +292,34 @@ export default function Fatiha() {
         move(gate(follower.hear(r[0].transcript, r.isFinal), r.isFinal));
       }
     };
-    rec.onend = () => { resBase = heardRes.length; if (active) try { rec.start(); } catch {} };
+    rec.onend = () => { resBase = heardRes.length; if (active && !useDG) try { rec.start(); } catch {} };
     rec.onerror = () => {};
     rec.start();
+    (async () => {
+      try {
+        const res = await fetch("/api/deepgram-token", { method: "POST" });
+        if (!res.ok || !active) return;
+        const { key, scheme } = await res.json();
+        const ws = new WebSocket("wss://api.deepgram.com/v1/listen?model=nova-3&language=ar&interim_results=true&punctuate=false&smart_format=false", [scheme === "bearer" ? "bearer" : "token", key]);
+        ws.binaryType = "arraybuffer"; dg = ws;
+        let base = 0;
+        ws.onopen = () => {
+          dgOpen = true; useDG = true; try { rec.stop(); } catch {}
+          base = heardRes.length; void dgFlush();
+        };
+        ws.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data as string); const alt = msg?.channel?.alternatives?.[0]; const t: string = alt?.transcript ?? "";
+            if (!t) { if (msg?.is_final) base = heardRes.length; return; }
+            const fin = !!msg.is_final;
+            heardRes[base] = t; if (fin) base++;
+            move(gate(follower.hear(t, fin), fin));
+          } catch {}
+        };
+        ws.onclose = () => { dgOpen = false; if (useDG && active) { useDG = false; resBase = heardRes.length; try { rec.start(); } catch {} } };
+        ws.onerror = () => {};
+      } catch {}
+    })();
 
     const iv = setInterval(() => {
       const f = mic.sample(), el = performance.now() - t0;
@@ -402,6 +433,7 @@ export default function Fatiha() {
         recorder.stop();
       } else summarize(done);
       mic.close(); try { rec.stop(); } catch {}
+      try { dg?.send(JSON.stringify({ type: "CloseStream" })); dg?.close(); } catch {}
       setLive(false);
     }
     eng.current = { stop: () => { if (!active) return; const last = p >= 0 ? WORDS[p].a : -1; if (last >= 0) commit(last); finish(); } };

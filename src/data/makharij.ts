@@ -6,11 +6,11 @@ export type Area = "jawf" | "halq" | "lisan" | "shafatan" | "khayshum";
 type L = { en: string; ar: string };
 
 export const AREAS: Record<Area, { name: L; color: string }> = {
-  jawf: { name: { en: "Empty space (Jawf)", ar: "الجوف" }, color: "#7c9a92" },
-  halq: { name: { en: "Throat (Halq)", ar: "الحلق" }, color: "#c0703c" },
-  lisan: { name: { en: "Tongue (Lisan)", ar: "اللسان" }, color: "#1f6f5c" },
-  shafatan: { name: { en: "Lips (Shafatan)", ar: "الشفتان" }, color: "#b8465c" },
-  khayshum: { name: { en: "Nose (Khayshum)", ar: "الخيشوم" }, color: "#6b5bb5" },
+  jawf: { name: { en: "Empty space (Jawf)", ar: "الجوف" }, color: "#8fd3c3" },
+  halq: { name: { en: "Throat (Halq)", ar: "الحلق" }, color: "#ffa86b" },
+  lisan: { name: { en: "Tongue (Lisan)", ar: "اللسان" }, color: "#3ee0a1" },
+  shafatan: { name: { en: "Lips (Shafatan)", ar: "الشفتان" }, color: "#ff7aa8" },
+  khayshum: { name: { en: "Nose (Khayshum)", ar: "الخيشوم" }, color: "#b8a6ff" },
 };
 
 export type Makhraj = {
