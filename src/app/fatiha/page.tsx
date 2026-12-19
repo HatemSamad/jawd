@@ -7,6 +7,7 @@ import { AYAT, LEGEND, SPECIAL, type Word } from "@/data/fatiha";
 import { audioUrl } from "@/data/lessons";
 import { analyse, openMic, FRAME_MS, type Frame, type Metrics } from "@/lib/audio";
 import { Follower } from "@/lib/recitation-follow";
+import { maddCounts } from "@/lib/madd";
 import { alignAyah, heardWords, keysFor, verdicts, type Verdict } from "@/lib/fatiha-judge";
 import { useLang } from "@/lib/i18n";
 import { alreadyGranted } from "@/lib/perm";
@@ -102,8 +103,12 @@ export default function Fatiha() {
     catch { setPerm("denied"); }
   }
 
-  function evaluate(a: number, frames: Frame[], noise: number, sim: number[], alts: Set<string>, secPerSyl: number, joined: boolean): Result & { v: Verdict[] } {
+  function evaluate(a: number, frames: Frame[], noise: number, sim: number[], alts: Set<string>, secPerSyl: number, joined: boolean, units: number[]): Result & { v: Verdict[]; unit: number } {
     const m = analyse(frames, noise, UNIT);
+    // madd lengths in the reciter's own counts (see lib/madd.ts)
+    const shortSyl = IDX[a].reduce((x, i) => x + syllables(WORDS[i].plain), 0);
+    const md = maddCounts(frames, noise, shortSyl, IDX[a].filter((i) => WORDS[i].madd).length, units);
+    m.endCounts = md.endCounts; m.innerCounts = md.innerCounts; m.firstCounts = md.firstCounts;
     const idx = IDX[a];
     const syl = idx.map((i) => syllables(WORDS[i].plain)), total = syl.reduce((x, y) => x + y, 0);
     const v = verdicts(EXP[a], sim, alts, m.voicedSec, total * secPerSyl, (run) => run.reduce((x, k) => x + syl[k], 0) / total);
@@ -117,15 +122,15 @@ export default function Fatiha() {
       : unclear.length ? { ok: false, warn: true, label: ar ? "الكلمات" : "Words", detail: ar ? `لم أسمع بوضوح: ${names(unclear)}. أعطِ كل حرف حقه.` : `I couldn't hear clearly: ${names(unclear)}. Pronounce every letter fully.` }
       : { ok: true, label: ar ? "الكلمات" : "Words", detail: ar ? "كل الكلمات صحيحة وواضحة" : "Every word clear and in order" });
     const c = m.endCounts, near = [2, 4, 6].reduce((x, y) => (Math.abs(y - c) < Math.abs(x - c) ? y : x));
-    const endOk = c >= 1.4 && Math.abs(c - near) <= 0.8;
+    const endOk = c >= 1.5 && Math.abs(c - near) <= (near === 6 ? 1.3 : 0.9);
     checks.push({ ok: endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop", detail: c < 1.4 ? (ar ? `قصير (${c.toFixed(1)}). امدد قبل الوقف ٢ أو ٤ أو ٦ حركات.` : `Too short (${c.toFixed(1)} counts). Hold it 2, 4 or 6 before stopping.`) : endOk ? `${c.toFixed(1)} ≈ ${near} ✓` : (ar ? `${c.toFixed(1)}: بين الأطوال. اختر ٢ أو ٤ أو ٦.` : `${c.toFixed(1)} counts, in between. Choose 2, 4 or 6.`) });
     const lastI = idx[idx.length - 1];
     if (!endOk && !marks[lastI]) marks[lastI] = { kind: "madd", text: (ar ? "المدّ العارض عند الوقف: " : "Madd at the stop: ") + checks[checks.length - 1].detail };
     const sp = SPECIAL[a];
     if (sp?.kind === "lazim" && m.innerCounts < 5) { const wi = idx.find((i) => WORDS[i].madd?.[0] === 6) ?? lastI; marks[wi] = { kind: "madd", text: ar ? `المدّ اللازم في ٱلضَّآلِّينَ ست حركات، ومددته ${m.innerCounts.toFixed(1)} فقط. امدد الألف قبل اللام المشددة طويلًا.` : `The necessary madd in ٱلضَّآلِّينَ is 6 counts; you held ${m.innerCounts.toFixed(1)}. Stretch the «aa» before the doubled lam much longer.` }; }
-    if (sp?.kind === "tabii" && (m.firstCounts < 1.3 || m.firstCounts > 3.2)) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${m.firstCounts.toFixed(1)}.` : `The natural madd in مَٰلِكِ is exactly 2 counts; yours was ≈ ${m.firstCounts.toFixed(1)}.` };
+    if (sp?.kind === "tabii" && (m.firstCounts < 1.2 || m.firstCounts > 3.3)) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${m.firstCounts.toFixed(1)}.` : `The natural madd in مَٰلِكِ is exactly 2 counts; yours was ≈ ${m.firstCounts.toFixed(1)}.` };
     if (sp?.kind === "lazim") { const v = m.innerCounts; checks.push({ ok: v >= 5, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)", detail: v >= 5 ? `${v.toFixed(1)} ✓` : (ar ? `${v.toFixed(1)} فقط في ٱلضَّآلِّينَ. يجب ست حركات.` : `Only ${v.toFixed(1)} counts in ٱلضَّآلِّينَ. It must be 6.`) }); }
-    if (sp?.kind === "tabii") { const v = m.firstCounts; const ok = v >= 1.3 && v <= 3.2; checks.push({ ok, warn: !ok, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: ok ? `≈ ${v.toFixed(1)} ✓` : v > 3.2 ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "قصير في مَٰلِكِ." : "Too short in مَٰلِكِ.") }); }
+    if (sp?.kind === "tabii") { const v = m.firstCounts; const ok = v >= 1.2 && v <= 3.3; checks.push({ ok, warn: !ok, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: ok ? `≈ ${v.toFixed(1)} ✓` : v > 3.2 ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "قصير في مَٰلِكِ." : "Too short in مَٰلِكِ.") }); }
     const lipW = idx.filter((i) => i in lipsRef.current);
     if (lipW.length) { const good = lipW.filter((i) => lipsRef.current[i]).length; checks.push({ ok: good === lipW.length, warn: good < lipW.length, label: ar ? "الشفتان في م/ب" : "Lips on م / ب", detail: good === lipW.length ? (ar ? `أطبقت الشفتين في كل الكلمات (${good}/${lipW.length}) ✓` : `Lips closed fully in every word (${good}/${lipW.length}) ✓`) : (ar ? `لم تُطبق الشفتين في: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join("، ")}` : `Lips didn't fully close in: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join(" · ")}`) }); }
     const minDur = syllables(idx.map((i) => WORDS[i].plain).join(" ")) * 0.16;
@@ -135,7 +140,7 @@ export default function Fatiha() {
     const wordScore = (v.filter((x) => x === "ok").length + 0.5 * unclear.length) / idx.length;
     const other = checks.slice(1).filter((x) => !x.tip);
     const score = Math.round(100 * (0.55 * wordScore + 0.45 * (other.filter((x) => x.ok).length / Math.max(other.length, 1))));
-    return { a, checks, score, arid: endOk ? near : 0, m, v, marks };
+    return { a, checks, score, arid: endOk ? near : 0, m, v, marks, unit: md.here };
   }
 
   async function start() {
@@ -174,9 +179,10 @@ export default function Fatiha() {
     // everything the recogniser heard (one entry per result, interim ones overwritten), for the ayah judge
     const heardRes: string[] = []; const alts = new Set<string>(); let resBase = 0, cursor = 0;
     const pace: number[] = []; let secPerSyl = 0.2;
+    const units: number[] = []; let unit = UNIT; // the reciter's own harakah length, learned per ayah
     let voicedSince = 0, lostWarned = false, lastPauseT = performance.now(), pending: { a: number; at: number } | null = null;
     const joinedAyah = new Set<number>();
-    const wordMs = (i: number) => syllables(WORDS[i].plain) * secPerSyl * 1000 + (WORDS[i].madd && !WORDS[i].last ? (Math.min(...WORDS[i].madd!) - 1) * UNIT * 1000 : 0);
+    const wordMs = (i: number) => syllables(WORDS[i].plain) * secPerSyl * 1000 + (WORDS[i].madd && !WORDS[i].last ? (Math.min(...WORDS[i].madd!) - 1) * unit * 1000 : 0);
     const ayahFrames: Frame[][] = AYAT.map(() => []);
     const done: Record<number, Result> = {};
     let noise = 0, nN = 0, seg: Frame[] = [], quiet = 0, voicedRun = 0, holdMs = 0, miss = 0, ema = 0;
@@ -188,7 +194,8 @@ export default function Fatiha() {
       const heard = heardRes.flatMap((t) => heardWords(t ?? ""));
       const { sim, end } = alignAyah(EXP[a], heard, Math.max(0, cursor - 1));
       if (sim.some((x) => x > 0)) cursor = Math.max(cursor, end);
-      const r = evaluate(a, ayahFrames[a], noise / Math.max(nN, 1), sim, alts, secPerSyl, joinedAyah.has(a));
+      const r = evaluate(a, ayahFrames[a], noise / Math.max(nN, 1), sim, alts, secPerSyl, joinedAyah.has(a), units);
+      if (r.unit >= 0.17 && r.unit <= 0.55) { units.push(r.unit); unit = [...units].sort((x, y) => x - y)[Math.floor(units.length / 2)]; }
       // learn the reciter's own pace from cleanly recited ayat
       if (r.v.every((x) => x === "ok") && r.m.voicedSec > 0.5) { pace.push(r.m.voicedSec / IDX[a].reduce((x, i) => x + syllables(WORDS[i].plain), 0)); const srt = [...pace].sort((x, y) => x - y); secPerSyl = Math.min(0.35, Math.max(0.12, srt[Math.floor(srt.length / 2)])); }
       st = [...st]; IDX[a].forEach((i, k) => (st[i] = r.v[k])); setStates(st);
@@ -257,7 +264,7 @@ export default function Fatiha() {
       if (loud) {
         let e = p, budget = voicedSince - 200;
         const curA = p >= 0 ? (WORDS[p].last ? WORDS[p].a + 1 : WORDS[p].a) : 0;
-        while (e < p + 2 && e + 1 < WORDS.length && WORDS[e + 1].a === curA && budget >= wordMs(e + 1)) { budget -= wordMs(e + 1); e++; }
+        while (e < p + 2 && e + 1 < WORDS.length && WORDS[e + 1].a === curA && !WORDS[e + 1].last && budget >= wordMs(e + 1)) { budget -= wordMs(e + 1); e++; }
         if (e > shown) { shown = e; setPos(e); }
       }
       if (loud && !lostWarned && voicedSince > 7000 && p + 1 < WORDS.length) {
@@ -270,10 +277,10 @@ export default function Fatiha() {
       ema = ema ? ema * 0.8 + f.rms * 0.2 : f.rms;
       const steady = loud && Math.abs(f.rms - ema) / ema < 0.35 && f.zcr < 0.16;
       if (steady) { holdMs += FRAME_MS; miss = 0; } else if (++miss > 3) {
-        if (holdMs / 1000 / UNIT >= 1.2) judgeHold(holdMs / 1000 / UNIT);
+        if (holdMs / 1000 / unit >= 1.2) judgeHold(holdMs / 1000 / unit);
         holdMs = 0;
       }
-      const counts = holdMs / 1000 / UNIT;
+      const counts = holdMs / 1000 / unit;
       setHold(counts >= 0.8 ? counts : 0);
       const w = WORDS[p + 1]?.madd ? WORDS[p + 1] : WORDS[p]?.madd ? WORDS[p] : null;
       setHoldTarget(w?.madd ?? null);
@@ -347,25 +354,25 @@ export default function Fatiha() {
   const tgt = holdTarget ? Math.max(...holdTarget) : 6;
 
   return (
-    <div className="pt-5 pb-40">
+    <div className="pt-2 pb-40">
       <Link href="/" className="text-sm font-bold text-lilac hover:text-sun">← {ar ? "العودة" : "Back"}</Link>
-      <section className="hero mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3" style={{ ["--h" as string]: "#f5a524", ["--lip" as string]: "#9a5a00" }}>
-        <h1 className="text-2xl font-extrabold">{ar ? "معلّم الفاتحة المباشر" : "Live Al-Fatiha teacher"} <span className="ms-1 rounded-full bg-white/25 px-2 py-0.5 align-middle text-xs">{ar ? "مباشر · AI" : "LIVE · AI"}</span></h1>
-        <ol className="flex flex-wrap gap-2 text-sm font-bold">
+      <section className="hero mt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2" style={{ ["--h" as string]: "#f5a524", ["--lip" as string]: "#9a5a00" }}>
+        <h1 className="text-xl font-extrabold">{ar ? "معلّم الفاتحة المباشر" : "Live Al-Fatiha teacher"} <span className="ms-1 rounded-full bg-white/25 px-2 py-0.5 align-middle text-xs">{ar ? "مباشر · AI" : "LIVE · AI"}</span></h1>
+        <ol className="flex flex-wrap gap-1.5 text-xs font-bold">
           {(ar ? ["اضغط ابدأ واقرأ", "يتابعك كلمة بكلمة ويعدّ المد", "يصحّح كل آية عند الوقف", "قارن مع العفاسي"] : ["Press Start & recite", "Follows you word by word, counts madd", "Corrects each ayah when you stop", "Compare with Alafasy"]).map((t, i) => (
-            <li key={t} className="flex items-center gap-1.5 rounded-full bg-white/15 py-1 pe-3 ps-1"><span className="grid h-6 w-6 place-items-center rounded-full bg-white text-xs font-extrabold text-[#9a5a00]">{i + 1}</span>{t}</li>
+            <li key={t} className="flex items-center gap-1.5 rounded-full bg-white/15 py-0.5 pe-2.5 ps-0.5"><span className="grid h-5 w-5 place-items-center rounded-full bg-white text-xs font-extrabold text-[#9a5a00]">{i + 1}</span>{t}</li>
           ))}
         </ol>
       </section>
 
-      {!ready ? <div className="glass mt-3"><PermissionGate compact kind="mic" state={perm} onAllow={allow} /></div>
+      {!ready ? <div className="glass mt-2"><PermissionGate compact kind="mic" state={perm} onAllow={allow} /></div>
         : !srOk && <p className="glass mt-5 p-4 text-center font-bold text-sun">{ar ? "المتابعة المباشرة تحتاج متصفح Chrome." : "Live follow-along needs Google Chrome."}</p>}
 
       {/* Mushaf */}
-      <section className="relative mt-3 rounded-[2rem] border-[6px] border-double border-sun/70 bg-[#1b0a52]/90 p-5 shadow-[0_10px_0_#0b022a,inset_0_0_60px_#7c3aed40] sm:p-8">
+      <section className="relative mt-2 rounded-[2rem] border-[6px] border-double border-sun/70 bg-[#1b0a52]/90 px-4 py-3 shadow-[0_10px_0_#0b022a,inset_0_0_60px_#7c3aed40] sm:px-8">
         {["top-2 start-2", "top-2 end-2", "bottom-2 start-2", "bottom-2 end-2"].map((c) => <Icon key={c} name="sparkle" className={`absolute ${c} h-6 w-6 text-sun/80`} />)}
-        <div className="mx-auto mb-3 max-w-sm rounded-full border-2 border-sun/60 bg-gradient-to-r from-sun/10 via-sun/25 to-sun/10 py-1 text-center"><span className="quran text-3xl text-sun">سُورَةُ ٱلْفَاتِحَةِ</span></div>
-        <div className="quran text-center text-[1.9rem] leading-[2.7] sm:text-[2.4rem]" dir="rtl">
+        <div className="mx-auto mb-1 max-w-xs rounded-full border-2 border-sun/60 bg-gradient-to-r from-sun/10 via-sun/25 to-sun/10 text-center"><span className="quran text-2xl text-sun">سُورَةُ ٱلْفَاتِحَةِ</span></div>
+        <div className="quran text-center text-[clamp(1.5rem,3.7vh,2.4rem)] leading-[2.35]" dir="rtl">
           {AYAT.map((ws, a) => {
             const r = results[a];
             return (
@@ -384,9 +391,9 @@ export default function Fatiha() {
             );
           })}
         </div>
-        <div className="mt-5 flex flex-wrap justify-center gap-2 text-sm font-bold">
-          {LEGEND.map((x) => <span key={x.c} className="flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1"><span className={`${x.c} text-lg`}>●</span>{ar ? x.ar : x.en}</span>)}
-          {(Object.keys(KIND) as MarkKind[]).map((k) => <span key={k} className={`rounded-full bg-white/10 px-3 py-1 ${KIND_STYLE[k].replace(/bg-\S+/, "")} underline-offset-4`}>{KIND[k]}</span>)}
+        <div className="mt-1 flex flex-wrap justify-center gap-1.5 text-xs font-bold">
+          {LEGEND.map((x) => <span key={x.c} className="flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-0.5"><span className={`${x.c} text-lg`}>●</span>{ar ? x.ar : x.en}</span>)}
+          {(Object.keys(KIND) as MarkKind[]).map((k) => <span key={k} className={`rounded-full bg-white/10 px-2.5 py-0.5 ${KIND_STYLE[k].replace(/bg-\S+/, "")} underline-offset-4`}>{KIND[k]}</span>)}
         </div>
       </section>
 

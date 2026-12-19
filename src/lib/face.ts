@@ -22,8 +22,8 @@ export function loadFaceLandmarker() {
   return landmarker;
 }
 
-export type Features = Record<Feature, number> & { thick: number };
-export type Baseline = { thick: number; pucker: number; spread: number };
+export type Features = Record<Feature, number> & { thick: number; width: number };
+export type Baseline = { thick: number; pucker: number; spread: number; width?: number };
 
 const d = (a: NormalizedLandmark, b: NormalizedLandmark) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -39,12 +39,15 @@ export function features(lm: NormalizedLandmark[], shapes: { categoryName: strin
   return {
     jawOpen: b.jawOpen ?? 0,
     // relative to the learner's relaxed face, so a naturally pouty or smiley resting mouth doesn't pass by itself
-    pucker: base ? Math.max(0, rawPucker - base.pucker * 0.8) : rawPucker,
+    // Rounding = the blendshape score OR the mouth getting narrower than at rest (corners 61–291 move inward),
+    // whichever is stronger: the geometry still works when the blendshape model under-reads a pout.
+    pucker: base ? Math.max(Math.max(0, rawPucker - base.pucker * 0.8), base.width ? Math.max(0, 1 - d(lm[61], lm[291]) / eye / base.width) * 2.4 : 0) : rawPucker,
     spread: base ? Math.max(0, rawSpread - base.spread * 0.8) : rawSpread,
     lipGap: d(lm[13], lm[14]) / eye,
     rollLower: roll,
     tuck: Math.min(1, tuck),
     thick,
+    width: d(lm[61], lm[291]) / eye,
   };
 }
 

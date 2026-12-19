@@ -77,7 +77,7 @@ export const LEVELS: Level[] = [
 
   { id: "ishmam", unit: "ishmam", kind: "mirror", shape: "ishmam", letter: "تَأْمَ۫نَّا", icon: "۫", holdMs: 300, silent: true, ayah: "12:11", say: "تَأْمَـ",
     title: { en: "Ishmam in تَأْمَ۫نَّا", ar: "الإشمام في تَأْمَ۫نَّا" },
-    how: { en: "Say \"ta'ma…\", then round your lips silently (no sound!) as a sign of the hidden damma, then finish \"…nnaa\". The camera watches your lips while the mic checks you're silent.", ar: "انطق «تَأْمَـ» ثم ضمّ شفتيك بلا صوت إشارةً إلى الضمة، ثم أكمل «نَّا». الكاميرا تراقب الشفتين والمايك يتأكد من السكوت." },
+    how: { en: "Two levels: first the silent lip rounding on its own, then the whole word with a quick rounding right after the م.", ar: "مستويان: ضمّ الشفتين بصمت وحده، ثم الكلمة كاملة مع ضمّ سريع بعد الميم مباشرة." },
     conds: [{ f: "pucker", min: 0.32, hint: H.round }] },
 ];
 

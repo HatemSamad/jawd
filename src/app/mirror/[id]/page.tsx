@@ -24,15 +24,12 @@ const CLIP = "https://verses.quran.com/Alafasy/mp3/012011.mp3";
 const WORD: [number, number] = [5480, 7660], PHRASE: [number, number] = [4130, 7660];
 type Part = { title: string; mode: string; voice: boolean; clip: [number, number]; clipLabel: string; todo: string[]; frames: MouthFrame[] };
 const ishmamParts = (ar: boolean): Part[] => [
-  { title: ar ? "الجزء ١: «تَأْمَـ» بصوت" : "Part 1: say «ta'ma»", mode: ar ? "بصوت" : "Out loud", voice: true, clip: [5480, 6430], clipLabel: ar ? "استمع «تَأْمَـ»" : "Hear «ta'ma»",
-    todo: ar ? ["قل «تَأْمَـ» بوضوح ثم توقّف.", "أطبق شفتيك لحظة على الميم.", "لا تضمّ شفتيك هنا، فالضم في الجزء ٢."] : ["Say «ta'ma» (تَأْمَـ) clearly, then stop.", "Press your lips together for a moment on the م (m).", "Don't round your lips yet. That's part 2."],
-    frames: [{ s: "rest", ms: 600 }, { s: "open", ms: 380, cap: "تَـ", voice: true }, { s: "rest", ms: 260, cap: "أْ", voice: true }, { s: "close", ms: 320, cap: "مـ", voice: true }, { s: "open", ms: 520, cap: "ـَ", voice: true }, { s: "rest", ms: 900, cap: ar ? "توقّف" : "stop" }] },
-  { title: ar ? "الجزء ٢: ضمّ الشفتين بصمت" : "Part 2: round your lips silently", mode: ar ? "بلا صوت" : "Silent", voice: false, clip: WORD, clipLabel: ar ? "استمع للكلمة (الضمّ لا يُسمع)" : "Hear the word (the rounding is silent)",
-    todo: ar ? ["قدّم شفتيك في دائرة صغيرة كأنك تطفئ شمعة.", "بلا أي صوت، ولا همس.", "ثبّت حتى يمتلئ الشريط (ثانية تقريبًا)."] : ["Push your lips forward into a small circle, like blowing out a candle.", "Make NO sound at all, not even a whisper.", "Hold it until the bar fills (about 1 second)."],
+  { title: ar ? "المستوى ١: حركة الشفتين بصمت" : "Level 1: the lip movement, silent", mode: ar ? "بلا صوت" : "Silent", voice: false, clip: WORD, clipLabel: ar ? "استمع للكلمة" : "Hear the word",
+    todo: ar ? ["قدّم شفتيك في دائرة صغيرة كأنك تطفئ شمعة.", "بلا أي صوت، ولا همس.", "ثبّت حتى يمتلئ الشريط. سأتعلّم منك مقدار ضمّك."] : ["Push your lips forward into a small circle, like blowing out a candle.", "No sound at all, not even a whisper.", "Hold until the bar fills. I'll learn how far YOUR lips round."],
     frames: [{ s: "rest", ms: 700 }, { s: "ishmam", ms: 1600, cap: ar ? "◯ بلا صوت" : "◯ no sound" }, { s: "rest", ms: 800 }] },
-  { title: ar ? "الجزء ٣: «ـنَّا» بصوت" : "Part 3: say «nnaa»", mode: ar ? "بصوت" : "Out loud", voice: true, clip: [6380, 7660], clipLabel: ar ? "استمع «ـنَّا»" : "Hear «nnaa»",
-    todo: ar ? ["أرخِ شفتيك من الضم.", "غُنّ النون المشددة من الأنف حركتين.", "ثم أكمل «نَا»."] : ["Release your lips from the circle.", "Hum the doubled ن through your nose for 2 counts (ghunnah).", "Then finish «naa»."],
-    frames: [{ s: "ishmam", ms: 500, cap: "◯" }, { s: "rest", ms: 350, cap: ar ? "أرخِ" : "release" }, { s: "rest", ms: 850, cap: ar ? "نّـ غنّة" : "nn… hum", voice: true }, { s: "open", ms: 700, cap: "ـنَا", voice: true }, { s: "rest", ms: 700 }] },
+  { title: ar ? "المستوى ٢: الكلمة كاملة مع الإشمام" : "Level 2: the full word with ishmam", mode: ar ? "بصوت" : "Out loud", voice: true, clip: WORD, clipLabel: ar ? "استمع للعفاسي" : "Hear Alafasy",
+    todo: ar ? ["اقرأ «تَأْمَ۫نَّا» كاملة بهدوء.", "بعد الميم مباشرة، مع بداية النون المشددة: ضمّ شفتيك لحظة.", "ثم أرخِهما وأكمل «نَّا» مع الغنّة."] : ["Recite the whole word «تَأْمَ۫نَّا» calmly.", "Right after the م, as the doubled ن starts: round your lips for a moment.", "Then release them and finish «nnaa» with its ghunnah."],
+    frames: [{ s: "rest", ms: 600 }, { s: "open", ms: 360, cap: "تَـ", voice: true }, { s: "rest", ms: 230, cap: "أْ", voice: true }, { s: "close", ms: 300, cap: "مـ", voice: true }, { s: "ishmam", ms: 520, cap: ar ? "◯ إشمام" : "◯ ishmam", voice: true }, { s: "rest", ms: 520, cap: ar ? "نّ غنّة" : "nn… hum", voice: true }, { s: "open", ms: 620, cap: "ـنَا", voice: true }, { s: "rest", ms: 800 }] },
 ];
 let clipAudio: HTMLAudioElement | null = null;
 function playClip([a, b]: [number, number]) {
@@ -96,13 +93,14 @@ export default function MirrorPage() {
     let alive = true, raf = 0, last = performance.now();
     const t0 = performance.now();
     // calibration
-    const acc = { thick: 0, pucker: 0, spread: 0, n: 0 }; let base: Baseline | null = null;
+    const acc = { thick: 0, pucker: 0, spread: 0, width: 0, n: 0 }; let base: Baseline | null = null;
     let noise = 0, nN = 0, liveStart = 0;
     // scoring state
     let held = 0, tries = 1;
     // ishmam: three separate parts, each judged on its own
-    let ip = 0, pauseUntil = 0;
-    const fresh = (t: number) => ({ voiced: 0, quietAfter: 0, roundV: 0, closed: false, roundQuiet: 0, roundLoud: 0, talk: 0, best: 0, jaw: 0, t0: t });
+    let ip = 0, pauseUntil = 0, myRound = 0.32, ps = 0;
+    type TL = { t: number; v: boolean; p: number; gap: number };
+    const fresh = (t: number) => ({ voiced: 0, quietAfter: 0, roundQuiet: 0, roundLoud: 0, talk: 0, best: 0, jaw: 0, sum: 0, n: 0, t0: t, tl: [] as TL[] });
     let at = fresh(performance.now());
     setPhase("calib");
     const stop = () => { alive = false; cancelAnimationFrame(raf); cam.getTracks().forEach((x) => x.stop()); m?.close(); };
@@ -117,20 +115,21 @@ export default function MirrorPage() {
       const r = fl.detectForVideo(v, now);
       const lm = r.faceLandmarks?.[0];
       const shapes = r.faceBlendshapes?.[0]?.categories;
-      let quiet = true, hiss = false;
+      let quiet = true, hiss = false, loudStrong = false;
       if (m) {
         const s = m.sample();
         if (!base) { noise += s.rms; nN++; }
         const thr = Math.max((noise / Math.max(nN, 1)) * 2.5, 0.012);
         quiet = s.rms < thr;
+        loudStrong = s.rms > thr * 1.7; // clearly voiced, not breath or room noise
         hiss = !quiet && (s.zcr > 0.17 || s.centroid > 2600);
         setMic({ quiet, hiss });
       }
       if (!base) {
-        if (lm && shapes) { const f = features(lm, shapes); acc.thick += f.thick; acc.pucker += f.pucker; acc.spread += f.spread; acc.n++; }
+        if (lm && shapes) { const f = features(lm, shapes); acc.thick += f.thick; acc.pucker += f.pucker; acc.spread += f.spread; acc.width += f.width; acc.n++; }
         drawMouth(ctx, v, lm, false);
         setCalib(Math.min(1, (now - t0) / 1400));
-        if (now - t0 > 1400 && acc.n > 10) { base = { thick: acc.thick / acc.n, pucker: acc.pucker / acc.n, spread: acc.spread / acc.n }; liveStart = now; setPhase("live"); }
+        if (now - t0 > 1400 && acc.n > 10) { base = { thick: acc.thick / acc.n, pucker: acc.pucker / acc.n, spread: acc.spread / acc.n, width: acc.width / acc.n }; liveStart = now; setPhase("live"); }
         raf = requestAnimationFrame(loop); return;
       }
       if (lm && shapes) {
@@ -142,52 +141,61 @@ export default function MirrorPage() {
         if (isIshmam) {
           const fail = (text: string, short: string) => { tries++; setWrong(text); setHint({ bad: true, text: short }); at = fresh(now); pauseUntil = now + 900; };
           const pass = () => {
-            setWrong(null); setFlash(ar ? `أحسنت! الجزء ${ip + 1} ✓` : `Part ${ip + 1} done ✓`); setTimeout(() => setFlash(null), 1500);
+            setWrong(null); setFlash(ar ? `أحسنت! المستوى ${ip + 1} ✓` : `Level ${ip + 1} done ✓`); setTimeout(() => setFlash(null), 1500);
             ip++; at = fresh(now); pauseUntil = now + 1600;
-            if (ip >= 3) { finish((now - liveStart) / 1000); return true; }
+            if (ip >= 2) { finish((now - liveStart) / 1000); return true; }
             setPart(ip); setDemoKey((k) => k + 1); return false;
           };
+          ps = ps ? ps * 0.6 + f.pucker * 0.4 : f.pucker; // smoothed rounding
+          const need = l!.conds[0].min ?? 0.32;
           ok = false;
           if (now >= pauseUntil) {
-            if (ip === 0 || ip === 2) {
-              // out-loud parts
-              if (!quiet) { at.voiced += dt; at.quietAfter = 0; if (shapeOk) at.roundV += dt; }
-              else if (at.voiced > 0) at.quietAfter += dt;
-              if (ip === 0 && at.voiced > 100 && at.quietAfter < 200 && f.lipGap < 0.04) at.closed = true;
-              ok = !quiet && !shapeOk;
-              setHint({ text: ip === 0 ? (at.voiced ? (ar ? "…ثم توقّف" : "…then stop") : (ar ? "قل «تَأْمَـ» بصوت ثم توقّف" : "Say «ta'ma» out loud, then stop")) : (at.voiced ? (ar ? "غُنّ… ثم «نَا»" : "Hum… then «naa»") : (ar ? "أرخِ شفتيك وقل «ـنَّا»" : "Release your lips and say «nnaa»")) });
-              setHold((ip + Math.min(0.9, at.voiced / (ip === 0 ? 600 : 1000))) / 3);
-              if (at.voiced > 0 && at.quietAfter >= 550) {
-                const roundShare = at.roundV / at.voiced;
-                if (ip === 0) {
-                  if (at.voiced < 300) fail(ar ? "كان قصيرًا جدًا. قل «تَأْمَـ» كاملة: تَـ + أْ + مَـ." : "That was too short. Say the whole «ta'ma»: ta + ' + ma.", ar ? "قصير جدًا" : "Too short");
-                  else if (at.voiced > 2600) fail(ar ? "قل «تَأْمَـ» فقط ثم توقّف. «ـنَّا» في الجزء ٣." : "Say only «ta'ma», then stop. «nnaa» comes in part 3.", ar ? "طويل جدًا" : "Too long");
-                  else if (roundShare > 0.45) fail(ar ? "كانت شفتاك مضمومتين أثناء «تَأْمَـ». اتركهما طبيعيتين هنا، فالضم يأتي بعد التوقف في الجزء ٢." : "Your lips were already rounded while saying «ta'ma». Keep them natural here. The rounding comes after you stop, in part 2.", ar ? "ضممت مبكرًا" : "Rounded too early");
-                  else if (!at.closed) fail(ar ? "لم أرَ شفتيك تنطبقان على ميم «تَأْمَـ». أطبقهما لحظة على الميم." : "I didn't see your lips close on the م of «ta'ma». Press both lips together for a moment on the m.", ar ? "أطبق الشفتين على الميم" : "Close your lips on the م");
-                  else if (pass()) return;
-                } else {
-                  if (at.voiced < 650) fail(ar ? "قصير. النون مشددة (نّ): غُنّها من الأنف حركتين ثم قل «نَا»." : "Too short. The ن is doubled (نّ): hum it through your nose for 2 counts, then say «naa».", ar ? "أطل الغنّة" : "Hold the ghunnah longer");
-                  else if (roundShare > 0.5) fail(ar ? "بقيت شفتاك مضمومتين أثناء «ـنَّا». أرخِهما أولًا، فالضم إشارة صامتة فقط والنون تُنطق عادية." : "Your lips stayed rounded while saying «nnaa». Release them first. The rounding is only a silent sign; the nun is said normally.", ar ? "أرخِ الشفتين" : "Release your lips");
-                  else if (pass()) return;
-                }
+            if (ip === 0) {
+              // Level 1: lips round, completely silent. Learns this learner's own rounding.
+              const rounded = ps >= need;
+              if (rounded && !loudStrong) { at.roundQuiet += dt; at.sum += ps; at.n++; } else at.roundQuiet = Math.max(0, at.roundQuiet - dt * 0.6);
+              if (rounded && loudStrong) at.roundLoud += dt;
+              if (!rounded && loudStrong) at.talk += dt;
+              at.best = Math.max(at.best, ps);
+              if (f.jawOpen > 0.35) at.jaw += dt;
+              ok = rounded && !loudStrong;
+              setHint({ text: loudStrong ? (ar ? "صه! لا صوت هنا" : "Shh! No sound here") : rounded ? (ar ? "ثبّت… بصمت ✓" : "Hold it… silently ✓") : f.jawOpen > 0.35 ? (ar ? "أغلق فمك أكثر وقدّم الشفتين فقط" : "Close your mouth more, push only the lips forward") : (ar ? `ضمّ أكثر: ${Math.round((ps / need) * 100)}٪` : `Round more: ${Math.round((ps / need) * 100)}%`) });
+              setHold(Math.min(1, at.roundQuiet / 800) / 2);
+              if (at.roundQuiet >= 800) { myRound = Math.max(need, at.sum / Math.max(1, at.n)); if (pass()) return; }
+              else if (at.roundLoud > 400) fail(ar ? "سمعنا صوتًا وشفتاك مضمومتان. هذا التمرين لحركة الشفتين فقط، بلا صوت." : "We heard your voice while your lips were rounded. This drill is the lip movement only, with no sound.", ar ? "بلا صوت" : "No sound");
+              else if (at.talk > 800) fail(ar ? "تكلّمت. في هذا المستوى ضمّ شفتيك فقط بصمت." : "You spoke. In this level just round your lips, silently.", ar ? "بلا صوت!" : "No sound!");
+              else if (now - at.t0 > 8000) {
+                if (at.jaw > 2500) fail(ar ? "كان فمك مفتوحًا. أبقِ أسنانك شبه متلاصقة وقدّم الشفتين إلى الأمام فقط." : "Your mouth was open. Keep your teeth almost together and push only your lips forward.", ar ? "الفم مفتوح" : "Mouth open");
+                else fail(ar ? `وصل ضمّك إلى ${Math.round((at.best / need) * 100)}٪ من المطلوب. قدّم شفتيك أكثر في دائرة صغيرة كأنك تقول «أو» بلا صوت.` : `Your rounding reached ${Math.round((at.best / need) * 100)}% of what's needed. Push your lips further forward into a small circle, like a silent "oo".`, ar ? "ضمّ أكثر" : "Round more");
               }
             } else {
-              // the silent part: lips round, no sound
-              if (shapeOk && quiet) at.roundQuiet += dt; else at.roundQuiet = Math.max(0, at.roundQuiet - dt * 0.6);
-              if (shapeOk && !quiet) at.roundLoud += dt;
-              if (!shapeOk && !quiet) at.talk += dt;
-              at.best = Math.max(at.best, f.pucker);
-              if (f.jawOpen > 0.35) at.jaw += dt;
-              const need = l!.conds[0].min ?? 0.32;
-              ok = shapeOk && quiet;
-              setHint({ text: !quiet ? (ar ? "صه! لا صوت في هذا الجزء" : "Shh! No sound in this part") : shapeOk ? (ar ? "ثبّت… بصمت ✓" : "Hold it… silently ✓") : f.jawOpen > 0.35 ? (ar ? "أغلق فمك أكثر وقدّم الشفتين فقط" : "Close your mouth more, push only the lips forward") : (ar ? `ضمّ أكثر: ${Math.round((f.pucker / need) * 100)}٪` : `Round more: ${Math.round((f.pucker / need) * 100)}%`) });
-              setHold((1 + Math.min(1, at.roundQuiet / 700)) / 3);
-              if (at.roundQuiet >= 700) { if (pass()) return; }
-              else if (at.roundLoud > 350) fail(ar ? "سمعنا صوتًا وشفتاك مضمومتان. الضم مع الصوت يسمّى «الرَّوْم»، أما الإشمام فضمّ للشفتين فقط بلا أي صوت." : "We heard sound while your lips were rounded. Rounding with sound is rawm (a faint damma), not ishmam. Ishmam is the lips only, completely silent.", ar ? "كان هناك صوت" : "There was sound");
-              else if (at.talk > 700) fail(ar ? "تكلّمت في هذا الجزء. الجزء ٢ بلا صوت إطلاقًا: ضمّ شفتيك فقط." : "You spoke in this part. Part 2 has no sound at all: just round your lips.", ar ? "بلا صوت!" : "No sound!");
-              else if (now - at.t0 > 7000) {
-                if (at.jaw > 2500) fail(ar ? "كان فمك مفتوحًا. أبقِ أسنانك شبه متلاصقة وقدّم الشفتين إلى الأمام فقط." : "Your mouth was open. Keep your teeth almost together and push only your lips forward.", ar ? "الفم مفتوح" : "Mouth open");
-                else fail(ar ? `وصل ضمّ شفتيك إلى ${Math.round((at.best / need) * 100)}٪ فقط من المطلوب. قدّمهما أكثر في دائرة صغيرة كأنك تقول «أو» بلا صوت.` : `Your lips reached only ${Math.round((at.best / need) * 100)}% of the rounding needed. Push them further forward into a small circle, like a silent "oo".`, ar ? "ضمّ أكثر" : "Round more");
+              // Level 2: the whole word. Record the lips over the utterance, then judge WHERE the rounding happened.
+              const speaking = !quiet;
+              if (speaking || at.voiced > 0) at.tl.push({ t: now, v: speaking, p: ps, gap: f.lipGap });
+              if (speaking) { at.voiced += dt; at.quietAfter = 0; } else if (at.voiced > 0) at.quietAfter += dt;
+              const thr = Math.max(0.15, myRound * 0.5);
+              ok = speaking && ps >= thr;
+              setHint({ text: at.voiced ? (ps >= thr ? (ar ? "◯ إشمام… ثم أرخِ" : "◯ ishmam… now release") : (ar ? "…" : "…")) : (ar ? "اقرأ «تَأْمَ۫نَّا» كاملة" : "Recite «تَأْمَ۫نَّا» in full") });
+              setHold((1 + Math.min(0.9, at.voiced / 1400)) / 2);
+              if (at.voiced > 0 && at.quietAfter >= 600) {
+                const tl = at.tl, vs = tl.filter((x) => x.v);
+                const T0 = vs[0]?.t ?? now, T1 = vs[vs.length - 1]?.t ?? now, dur = T1 - T0;
+                const inWord = tl.filter((x) => x.t >= T0 && x.t <= T1);
+                const rounds = inWord.filter((x) => x.p >= thr);
+                const peak = inWord.reduce((m, x) => Math.max(m, x.p), 0);
+                const closeT = inWord.find((x) => x.t > T0 + 80 && x.gap < 0.045)?.t;
+                if (at.voiced < 250) { at = fresh(now); } // a cough or click: ignore
+                else if (dur < 750) fail(ar ? "قصير جدًا. اقرأ الكلمة كاملة بهدوء، وغُنّ النون المشددة حركتين." : "Too short. Recite the whole word calmly, with the doubled ن hummed for 2 counts.", ar ? "قصير جدًا" : "Too short");
+                else if (dur > 4500) fail(ar ? "اقرأ كلمة «تَأْمَ۫نَّا» وحدها ثم توقّف." : "Recite only the word «تَأْمَ۫نَّا», then stop.", ar ? "الكلمة فقط" : "Just the word");
+                else if (!rounds.length) fail(ar ? `لم أرَ شفتيك تنضمّان أثناء الكلمة (وصلت ${Math.round((peak / thr) * 100)}٪ مما أحتاجه). ضمّهما لحظة بعد الميم مباشرة، كما فعلت في المستوى ١.` : `I didn't see your lips round during the word (they reached ${Math.round((peak / thr) * 100)}% of what I need). Round them for a moment right after the م, like in level 1.`, ar ? "لم أرَ الإشمام" : "No ishmam seen");
+                else {
+                  const rS = rounds[0].t, rE = rounds[rounds.length - 1].t;
+                  const early = closeT ? rS < closeT - 80 : rS < T0 + dur * 0.25;
+                  if (early) fail(ar ? "ضممت شفتيك مبكرًا، أثناء «تَأْ». الإشمام يأتي بعد الميم، عند بداية النون." : "You rounded too early, during «ta'». Ishmam comes after the م, as the ن begins.", ar ? "مبكر جدًا" : "Too early");
+                  else if (rE > T1 - 120) fail(ar ? "بقيت شفتاك مضمومتين حتى آخر الكلمة. أرخِهما بعد الإشمام وانطق «نَّا» عادية." : "Your lips stayed rounded to the end of the word. Release them after the ishmam and say «nnaa» normally.", ar ? "أرخِ الشفتين" : "Release your lips");
+                  else if (rE - rS > 1500) fail(ar ? "الضمّ كان طويلًا. الإشمام إشارة سريعة بالشفتين، لحظة ثم ترخيهما." : "The rounding was too long. Ishmam is a quick sign with the lips: a moment, then release.", ar ? "أقصر" : "Shorter");
+                  else if (pass()) return;
+                }
               }
             }
           }
@@ -206,7 +214,7 @@ export default function MirrorPage() {
   }
 
   const restart = () => { setPhase("gate"); setPerm("ask"); setFeat(null); };
-  const P = parts[Math.min(part, 2)];
+  const P = parts[Math.min(part, 1)];
 
   return (
     <div className="pt-5">
@@ -242,16 +250,16 @@ export default function MirrorPage() {
             </div>
             {isIshmam ? (
               <div className="glass mt-4 p-4">
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 gap-2">
                   {parts.map((x, k) => (
                     <div key={k} className={`rounded-2xl p-2 text-center text-xs font-extrabold transition ${phase === "done" || k < part ? "bg-mint text-night" : k === part ? "bg-sun text-night" : "bg-white/10 text-lilac"}`}>
-                      <div className="quran text-2xl leading-tight">{k === 0 ? "تَأْمَـ" : k === 1 ? "◯" : "ـنَّا"}</div>{k < part ? "✓ " : ""}{x.mode}
+                      <div className="quran text-2xl leading-tight">{k === 0 ? "◯" : "تَأْمَ۫نَّا"}</div>{k < part ? "✓ " : ""}{x.mode}
                     </div>
                   ))}
                 </div>
                 <h2 className="mt-3 text-xl font-extrabold">{P.title}</h2>
                 <div className="quran my-1 text-center text-5xl leading-[1.7]" dir="rtl">
-                  <span className={part === 0 ? "text-sun" : "text-white/30"}>تَأْمَـ</span>{part === 1 && <span className="mx-2 align-middle font-sans text-3xl text-sun">◯🤫</span>}<span className={part === 2 ? "text-sun" : "text-white/30"}>ـنَّا</span>
+                  {part === 0 ? <span className="font-sans text-4xl text-sun">◯ 🤫</span> : <span className="text-sun">تَأْمَ۫نَّا</span>}
                 </div>
                 <ol className="grid gap-1.5">{P.todo.map((t, i) => <li key={t} className="flex gap-2 text-sm font-bold"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-white/15 text-xs">{i + 1}</span>{t}</li>)}</ol>
                 {flash && <div className="pop mt-3 rounded-2xl bg-mint p-3 text-center font-extrabold text-night">{flash}</div>}
@@ -259,7 +267,7 @@ export default function MirrorPage() {
                   <div className="pop mt-3 rounded-2xl border-2 border-pink bg-pink/15 p-3">
                     <div className="flex items-center gap-2 font-extrabold text-pink"><Icon name="x" className="h-5 w-5" />{ar ? "ما الخطأ؟" : "What went wrong"}</div>
                     <p className="mt-1 text-sm font-bold">{wrong}</p>
-                    <p className="mt-1 text-xs text-lilac">{ar ? `أعد الجزء ${part + 1} فقط، ولا داعي للبدء من جديد.` : `Just try part ${part + 1} again. No need to start over.`}</p>
+                    <p className="mt-1 text-xs text-lilac">{ar ? `أعد المستوى ${part + 1} فقط.` : `Just try level ${part + 1} again.`}</p>
                   </div>
                 )}
               </div>
@@ -276,7 +284,7 @@ export default function MirrorPage() {
             {isIshmam ? (
               <>
                 <div className="glass p-4 text-center">
-                  <h2 className="text-sm font-extrabold text-lilac">{ar ? `شاهد ثم قلّد: الجزء ${part + 1}` : `Watch, then copy: part ${part + 1}`}</h2>
+                  <h2 className="text-sm font-extrabold text-lilac">{ar ? `شاهد ثم قلّد: المستوى ${part + 1}` : `Watch, then copy: level ${part + 1}`}</h2>
                   <Mouth key={`${part}-${demoKey}`} shape="ishmam" frames={P.frames} className="w-56" />
                   <button onClick={() => { playClip(P.clip); setDemoKey((k) => k + 1); }} className="btn btn-glass mt-3 text-sm"><Icon name="play" className="h-4 w-4" />{P.clipLabel}</button>
                 </div>
