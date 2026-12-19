@@ -129,7 +129,7 @@ export default function MakharijMap() {
         <div className="glass p-2" dir="ltr">
           <svg
             viewBox={vb.map((v) => v.toFixed(2)).join(" ")}
-            className="mx-auto block aspect-[4/3] max-h-[calc(100dvh-185px)] w-full"
+            className="mx-auto block aspect-[4/3] max-h-[42dvh] w-full lg:max-h-[calc(100dvh-185px)]"
             role="group"
             aria-label={t("makharijTitle")}
           >
