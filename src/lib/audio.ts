@@ -1,0 +1,144 @@
+"use client";
+// On-device recitation analysis: 20 ms frames of loudness (RMS), zero-crossing rate and spectral centroid.
+import type { ReciteLevel } from "@/data/lessons";
+
+export type Frame = { rms: number; zcr: number; centroid: number };
+export const FRAME_MS = 20;
+
+export async function openMic() {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const ctx = new AudioContext();
+  const src = ctx.createMediaStreamSource(stream);
+  const analyser = ctx.createAnalyser();
+  analyser.fftSize = 2048;
+  src.connect(analyser);
+  const td = new Float32Array(analyser.fftSize);
+  const fd = new Float32Array(analyser.frequencyBinCount);
+  const sample = (): Frame => {
+    analyser.getFloatTimeDomainData(td);
+    analyser.getFloatFrequencyData(fd);
+    let s = 0, z = 0;
+    for (let i = 0; i < td.length; i++) { s += td[i] * td[i]; if (i && (td[i] >= 0) !== (td[i - 1] >= 0)) z++; }
+    let num = 0, den = 0;
+    const hz = ctx.sampleRate / analyser.fftSize;
+    for (let i = 2; i < fd.length; i++) { const m = Math.pow(10, fd[i] / 20); num += m * i * hz; den += m; }
+    return { rms: Math.sqrt(s / td.length), zcr: z / td.length, centroid: den ? num / den : 0 };
+  };
+  return { sample, close: () => { stream.getTracks().forEach((t) => t.stop()); ctx.close(); } };
+}
+
+export type Metrics = {
+  voicedSec: number;
+  sustainSec: number; sustainCounts: number; sustainRange: [number, number];
+  nasalSec: number; nasalCounts: number; nasalRange: [number, number];
+  pauses: number; pauseList: number[];
+  qalqalah: { detected: boolean; strength: number; burstMs: number };
+  envelope: number[]; threshold: number;
+};
+
+function longestRun(mask: boolean[], gap = 2): [number, number] {
+  let best: [number, number] = [0, 0], start = -1, miss = 0;
+  for (let i = 0; i <= mask.length; i++) {
+    if (i < mask.length && mask[i]) { if (start < 0) start = i; miss = 0; }
+    else if (start >= 0) {
+      miss++;
+      if (miss > gap || i === mask.length) {
+        const end = i - miss + 1;
+        if (end - start > best[1] - best[0]) best = [start, end];
+        start = -1; miss = 0;
+      }
+    }
+  }
+  return best;
+}
+
+export function analyse(frames: Frame[], noise: number, unitSec: number): Metrics {
+  const thr = Math.max(noise * 2.5, 0.01);
+  const n = frames.length;
+  const raw = frames.map((f) => f.rms > thr);
+  const voiced = raw.slice();
+  // fill tiny gaps (<80 ms) inside speech
+  for (let i = 1; i < n; i++) if (!voiced[i]) { let j = i; while (j < n && !raw[j]) j++; if (j < n && j - i < 4 && voiced[i - 1]) for (let k = i; k < j; k++) voiced[k] = true; i = j; }
+  const local = (i: number) => {
+    const w = frames.slice(Math.max(0, i - 3), Math.min(n, i + 4)).map((f) => f.rms);
+    const m = w.reduce((a, b) => a + b, 0) / w.length;
+    const sd = Math.sqrt(w.reduce((a, b) => a + (b - m) ** 2, 0) / w.length);
+    return m ? sd / m : 1;
+  };
+  const cv = frames.map((_, i) => local(i));
+  const stable = frames.map((f, i) => raw[i] && cv[i] < 0.32 && f.zcr < 0.16);
+  const cents = frames.filter((_, i) => raw[i]).map((f) => f.centroid).sort((a, b) => a - b);
+  const medC = cents[Math.floor(cents.length / 2)] ?? 0;
+  const nasal = frames.map((f, i) => raw[i] && cv[i] < 0.4 && f.centroid < medC * 0.78);
+
+  const sR = longestRun(stable), nR = longestRun(nasal);
+  const sec = ([a, b]: [number, number]) => ((b - a) * FRAME_MS) / 1000;
+
+  // pauses between voiced segments (>= 350 ms), ignoring leading/trailing silence
+  const first = voiced.indexOf(true), last = voiced.lastIndexOf(true);
+  const pauseList: number[] = [];
+  for (let i = first; i >= 0 && i <= last; i++) if (!voiced[i]) { let j = i; while (j <= last && !voiced[j]) j++; const ms = (j - i) * FRAME_MS; if (ms >= 350) pauseList.push(ms); i = j; }
+
+  // qalqalah: at the very end, a dip followed by a short burst (40–260 ms)
+  let qal = { detected: false, strength: 0, burstMs: 0 };
+  const e = raw.lastIndexOf(true);
+  if (e > 20) {
+    let km = e - 2, m = Infinity;
+    for (let k = e - 2; k >= Math.max(0, e - 14); k--) if (frames[k].rms < m) { m = frames[k].rms; km = k; }
+    const burstPeak = Math.max(...frames.slice(km, e + 1).map((f) => f.rms));
+    const before = Math.max(...frames.slice(Math.max(0, km - 25), Math.max(1, km - 2)).map((f) => f.rms));
+    const strength = burstPeak / Math.max(m, 1e-4);
+    const burstMs = (e - km) * FRAME_MS;
+    qal = { detected: m < 0.6 * Math.min(burstPeak, before) && burstPeak > thr * 1.4 && burstMs >= 40 && burstMs <= 260, strength, burstMs };
+  }
+
+  const step = Math.max(1, Math.ceil(n / 120));
+  const envelope: number[] = [];
+  for (let i = 0; i < n; i += step) envelope.push(Math.max(...frames.slice(i, i + step).map((f) => f.rms)));
+
+  return {
+    voicedSec: (voiced.filter(Boolean).length * FRAME_MS) / 1000,
+    sustainSec: sec(sR), sustainCounts: sec(sR) / unitSec, sustainRange: [sR[0] / step, sR[1] / step],
+    nasalSec: sec(nR), nasalCounts: sec(nR) / unitSec, nasalRange: [nR[0] / step, nR[1] / step],
+    pauses: pauseList.length, pauseList, qalqalah: qal, envelope, threshold: thr,
+  };
+}
+
+export function score(l: ReciteLevel, m: Metrics): number {
+  if (m.voicedSec < 0.3) return 0;
+  const near = (c: number) => Math.min(...(l.target ?? [2]).map((t) => Math.abs(c - t)));
+  const byDiff = (d: number) => (d <= 0.75 ? 3 : d <= 1.5 ? 2 : 1);
+  if (l.rule === "madd") return byDiff(near(m.sustainCounts));
+  if (l.rule === "ghunnah") return byDiff(near(m.nasalCounts));
+  if (l.rule === "qalqalah") return m.qalqalah.detected ? (m.qalqalah.strength > 2.5 ? 3 : 2) : 1;
+  const d = Math.abs(m.pauses - (l.expectedPauses ?? 0));
+  return d === 0 ? 3 : d === 1 ? 2 : 1;
+}
+
+// ---- word check (Web Speech API, Chrome) ----
+const norm = (s: string) =>
+  s.replace(/[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u08D3-\u08FF\u0640]/g, "")
+    .replace(/[ٱأإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").trim();
+
+export function wordDiff(expected: string, heard: string) {
+  const exp = expected.split(/\s+/).filter(Boolean);
+  const h = norm(heard).split(/\s+/).filter(Boolean);
+  const missed = exp.filter((w) => { const x = norm(w); return x.length > 1 && !h.some((y) => y === x || (x.length > 2 && (y.includes(x) || x.includes(y)) && y.length > 1)); });
+  return { missed, heardWords: h.length };
+}
+
+type SR = { lang: string; continuous: boolean; interimResults: boolean; start(): void; stop(): void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onerror: (() => void) | null };
+export function speech(): { start(): void; stop(): Promise<string> } | null {
+  const W = window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR };
+  const C = W.SpeechRecognition ?? W.webkitSpeechRecognition;
+  if (!C) return null;
+  const r = new C();
+  r.lang = "ar-SA"; r.continuous = true; r.interimResults = false;
+  let text = "";
+  r.onresult = (e) => { text = Array.from(e.results).map((x) => x[0].transcript).join(" "); };
+  r.onerror = () => {};
+  return {
+    start: () => { try { r.start(); } catch {} },
+    stop: () => new Promise((res) => { try { r.stop(); } catch {} setTimeout(() => res(text), 700); }),
+  };
+}
