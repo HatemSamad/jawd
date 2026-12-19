@@ -44,7 +44,7 @@ export default function CompareAyah({ a, words, user }: { a: number; words: Word
   const Row = ({ kind, durs, total, label }: { kind: "you" | "qari"; durs: number[]; total: number; label: string }) => (
     <div className="flex items-center gap-3">
       <button onClick={() => (who === kind ? stop() : play(kind))} disabled={kind === "you" && !user} aria-label={`Play ${label}`}
-        className={`grid h-12 w-12 shrink-0 place-items-center rounded-full ${kind === "qari" ? "bg-sun text-night" : "bg-pink text-[#FBF8F1]"} disabled:opacity-40`}>
+        className={`grid h-12 w-12 shrink-0 place-items-center rounded-full ${kind === "qari" ? "bg-sun text-night shadow-[0_4px_0_#c98a00]" : "bg-pink text-white shadow-[0_4px_0_#b81d66]"} disabled:opacity-40`}>
         {who === kind ? <span className="h-4 w-4 rounded bg-current" /> : <Icon name="play" className="h-5 w-5" />}
       </button>
       <div className="min-w-0 flex-1">
@@ -52,7 +52,7 @@ export default function CompareAyah({ a, words, user }: { a: number; words: Word
         <div className="mt-1 flex h-11 gap-1" dir="rtl" style={{ width: `${(total / scale) * 100}%` }}>
           {words.map((w, i) => (
             <span key={w.key} style={{ flexGrow: durs[i] || 0.2 }}
-              className={`quran grid min-w-0 place-items-center overflow-hidden rounded-lg text-base leading-none transition ${who === kind && idx === i ? (kind === "qari" ? "scale-105 bg-sun text-night" : "scale-105 bg-pink text-[#FBF8F1]") : "bg-white/12 text-white/90"}`}>{w.plain}</span>
+              className={`quran grid min-w-0 place-items-center overflow-hidden rounded-lg text-base leading-none transition ${who === kind && idx === i ? (kind === "qari" ? "scale-105 bg-sun text-night" : "scale-105 bg-pink text-white") : "bg-white/12 text-white/90"}`}>{w.plain}</span>
           ))}
         </div>
       </div>
@@ -63,7 +63,7 @@ export default function CompareAyah({ a, words, user }: { a: number; words: Word
   return (
     <div className="mt-3 rounded-2xl bg-black/20 p-3">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-sm font-semibold">{ar ? "قارن مع الشيخ مشاري العفاسي" : "Compare with Sheikh Mishary Alafasy"}</span>
+        <span className="text-sm font-extrabold">{ar ? "قارن مع الشيخ مشاري العفاسي" : "Compare with Sheikh Mishary Alafasy"}</span>
         {user && <button onClick={() => play("you", () => play("qari"))} className="rounded-full bg-white/15 px-3 py-1 text-xs font-bold hover:bg-white/25">{ar ? "▶ أنت ثم العفاسي" : "▶ You, then Alafasy"}</button>}
       </div>
       <div className="grid gap-2">

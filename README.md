@@ -20,7 +20,7 @@ Millions of Muslims, especially kids and reverts, want to recite the Qur'an corr
 - **Review:** stars, a score, and each ayah compared side by side with **Sheikh Mishary Alafasy** (word-highlighted rhythm bars). An AI teacher's report (Nebius) closes the session.
 - Optional **"Watch lips"** camera checks that your lips close on م and ب words.
 
-### 2. Calm, kid-friendly levels: one thing per screen
+### 2. Kid-friendly levels: one thing per screen
 Every level is **① Watch/Listen → ② Try → ③ Stars**, with a step bar, a guide that shows one plain instruction as text, and **one big button** per screen. The only voice in the app is the reciter, Sheikh Mishary Alafasy. Measurement details are tucked under "for grown-ups" (`src/components/KidSteps.tsx`).
 
 | Mode | How it works |
@@ -36,7 +36,7 @@ Every failed try says **what went wrong** in plain words, for example "You round
 A head diagram of the articulation points with letter labels. Pick an area and it zooms to frame those points and their letters, all on one screen.
 
 ## Design
-The "Mushaf" look: ivory paper, deep green and a thin gold frame around Qur'an text, with one accent and one action per screen and no gradients or confetti. Three directions were explored from Mobbin references (Paper, Night, Mushaf) and Mushaf was chosen. Demos play slowly enough for a child to follow.
+The "Night galaxy" look from the Jawd logo: purple sky, gold actions and big friendly buttons for kids. Calmer directions (Paper, Night, Mushaf) were explored from Mobbin references, but the galaxy look was kept. Lip demos play slowly enough for a child to follow.
 
 ## Sponsor tools
 - **Kiro:** spec-driven development. Steering files are in [`.kiro/steering`](.kiro/steering) and the spec (requirements → design → tasks) is in [`.kiro/specs/jawd`](.kiro/specs/jawd). Kiro built the Makharij map, spec tasks 4 and 10 ([`src/components/MakharijMap.tsx`](src/components/MakharijMap.tsx)); screenshots are in [`docs/kiro`](docs/kiro).

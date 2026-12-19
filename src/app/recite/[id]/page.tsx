@@ -98,12 +98,12 @@ export default function RecitePage() {
   const pace = ar ? "عُدّ مع النقاط: كل نقطة حركة واحدة." : "Count along with the dots: one dot is one count.";
   const Dots = ({ n, lit, size = "h-9 w-9" }: { n: number; lit: number; size?: string }) => (
     <div className="flex flex-wrap justify-center gap-3" aria-label={`${lit} of ${n}`}>
-      {Array.from({ length: n }).map((_, k) => <span key={k} className={`${size} rounded-full border-2 transition-colors duration-300 ${k < lit ? "border-[#1E4636] bg-[#1E4636]" : "border-[#D6CDB8] bg-transparent"} ${tg.length > 1 && tg.includes(k + 1) ? "ring-2 ring-[#B8902F] ring-offset-2 ring-offset-[#FFFFFF]" : ""}`} />)}
+      {Array.from({ length: n }).map((_, k) => <span key={k} className={`${size} rounded-full border-2 transition-colors duration-300 ${k < lit ? "border-sun bg-sun" : "border-white/30 bg-transparent"} ${tg.length > 1 && tg.includes(k + 1) ? "ring-2 ring-mint ring-offset-2 ring-offset-[#14053f]" : ""}`} />)}
     </div>
   );
   const Ayah = () => (
     <p className="quran text-center text-xl leading-loose text-lilac sm:text-2xl" dir="rtl">
-      {i < 0 ? text : <>{text.slice(0, i)}<span className="rounded-lg bg-[#E3ECE5] px-1.5 text-[#1E4636]">{l.focus}</span>{text.slice(i + l.focus.length)}</>}
+      {i < 0 ? text : <>{text.slice(0, i)}<span className="rounded-lg bg-sun/25 px-1.5 text-sun">{l.focus}</span>{text.slice(i + l.focus.length)}</>}
     </p>
   );
   const Word = () => (
@@ -145,7 +145,7 @@ export default function RecitePage() {
                 <>
                   <p className="text-lg font-medium">{todo}</p>
                   {timed && <><Dots n={N} lit={lit} /><p className="text-sm text-lilac">{pace}</p></>}
-                  <button onClick={() => (stopFlag.current.stop = true)} aria-label="Stop" className="grid h-20 w-20 place-items-center rounded-full bg-[#1E4636]"><span className="h-6 w-6 rounded-md bg-[#FBF8F1]" /></button>
+                  <button onClick={() => (stopFlag.current.stop = true)} aria-label="Stop" className="grid h-20 w-20 place-items-center rounded-full bg-sun"><span className="h-6 w-6 rounded-md bg-night" /></button>
                   <p className="text-sm text-lilac">{ar ? "سأتوقف وحدي عندما تسكت" : "I'll stop by myself when you're quiet"}</p>
                 </>
               ) : phase === "busy" ? <p className="py-10 text-xl font-medium">{ar ? "جود يستمع لقراءتك…" : "Jawd is checking your recitation…"}</p> : (
@@ -154,11 +154,11 @@ export default function RecitePage() {
                     <div className="grid w-full gap-3">
                       <div className="flex items-center justify-between gap-3"><span className="text-sm font-semibold text-lilac">{ar ? "مددت" : "You held"}</span><Dots n={N} lit={Math.round(l.rule === "madd" ? m.sustainCounts : m.nasalCounts)} size="h-6 w-6" /></div>
                       <div className="flex items-center justify-between gap-3"><span className="text-sm font-semibold text-lilac">{ar ? "الهدف" : "Goal"}</span><span className="text-sm font-semibold">{counts}</span></div>
-                      {coach && <p className="border-t border-[#EFE9DB] pt-3 text-start">{coach.text}</p>}
+                      {coach && <p className="border-t border-white/15 pt-3 text-start">{coach.text}</p>}
                     </div>
                   ) : <p className="text-lg font-medium">{todo}</p>}
                   {m && phase === "done" && !timed && coach && <p className="text-start">{coach.text}</p>}
-                  <button onClick={record} aria-label="Record" className="grid h-24 w-24 place-items-center rounded-full bg-[#1E4636] text-[#FBF8F1] transition active:scale-95"><Icon name="mic" className="h-10 w-10" /></button>
+                  <button onClick={record} aria-label="Record" className="grid h-24 w-24 place-items-center rounded-full bg-sun text-night transition active:scale-95"><Icon name="mic" className="h-10 w-10" /></button>
                   <span className="text-lg font-semibold">{phase === "done" ? (ar ? "حاول مرة أخرى" : "Try again") : (ar ? "اضغط واقرأ" : "Tap and recite")}</span>
                   <button onClick={listenAyah} className="btn btn-glass min-h-[44px] text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "استمع مرة أخرى" : "Listen again"}</button>
                 </>
@@ -169,7 +169,7 @@ export default function RecitePage() {
           {m && phase === "done" && (
             <details className="glass p-4">
               <summary className="cursor-pointer text-sm font-semibold text-lilac">{ar ? "ما قاسه جود (للكبار)" : "What Jawd measured (for grown-ups)"}</summary>
-              <p className="mt-2 text-2xl font-semibold text-[#1E4636]">{value}</p>
+              <p className="mt-2 text-2xl font-semibold text-sun">{value}</p>
               <Envelope env={m.envelope} thr={m.threshold} hl={hl as [number, number] | null} />
               <p className="mt-2 text-sm">{missed === null ? (ar ? "فحص الكلمات يحتاج كروم" : "Word check needs Chrome") : missed.length === 0 ? (ar ? "سُمعت كل الكلمات ✓" : "Every word heard ✓") : <>{ar ? "كلمات فائتة: " : "Missed: "}<span className="quran text-xl text-pink">{missed.join("، ")}</span></>}</p>
               {coach?.ai && <p className="mt-2 text-xs text-lilac">{ar ? "ملاحظات المدرّب: Nebius AI" : "Coach feedback: Nebius AI"}</p>}
@@ -194,7 +194,7 @@ function Envelope({ env, thr, hl }: { env: number[]; thr: number; hl: [number, n
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="mt-3 w-full" role="img" aria-label="Loudness over time">
       {hl && hl[1] > hl[0] && <rect x={hl[0] * bw} y={0} width={(hl[1] - hl[0]) * bw} height={h} rx="6" fill="#B8902F33" />}
-      {env.map((v, i) => { const bh = Math.max(1, (v / max) * (h - 4)); return <rect key={i} x={i * bw} y={h - bh} width={Math.max(1, bw - 0.6)} height={bh} rx={0.8} fill={v > thr ? "#2E7D57" : "#1F2A2430"} />; })}
+      {env.map((v, i) => { const bh = Math.max(1, (v / max) * (h - 4)); return <rect key={i} x={i * bw} y={h - bh} width={Math.max(1, bw - 0.6)} height={bh} rx={0.8} fill={v > thr ? "#2E7D57" : "#ffffff30"} />; })}
     </svg>
   );
 }
