@@ -1,26 +1,38 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+@theme {
+  --color-sand: #faf6ee;
+  --color-card: #ffffff;
+  --color-ink: #1d2a26;
+  --color-muted: #5f6f69;
+  --color-line: #e7dfcf;
+  --color-jade: #1f6f5c;
+  --color-jade-soft: #e3f1ec;
+  --color-gold: #d9a23a;
+  --color-gold-soft: #fbf0d9;
+  --color-rose: #b8465c;
+  --font-quran: var(--font-amiri-quran), serif;
+  --font-sans: var(--font-plex), system-ui, sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  :root:not([data-theme="light"]) {
+    --color-sand: #121a17; --color-card: #1a2420; --color-ink: #eef3ef; --color-muted: #9fb0a9;
+    --color-line: #2a3631; --color-jade: #4fbf9f; --color-jade-soft: #1d3a31; --color-gold: #f0bb55; --color-gold-soft: #3a2f17;
   }
 }
-
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+:root[data-theme="dark"] {
+  --color-sand: #121a17; --color-card: #1a2420; --color-ink: #eef3ef; --color-muted: #9fb0a9;
+  --color-line: #2a3631; --color-jade: #4fbf9f; --color-jade-soft: #1d3a31; --color-gold: #f0bb55; --color-gold-soft: #3a2f17;
 }
+
+body { background: var(--color-sand); color: var(--color-ink); font-family: var(--font-sans); }
+.quran { font-family: var(--font-quran); line-height: 2.1; direction: rtl; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border-radius: 9999px; padding: .75rem 1.25rem; font-weight: 600; min-height: 44px; transition: transform .1s; }
+.btn:active { transform: scale(.97); }
+.btn-primary { background: var(--color-jade); color: #fff; box-shadow: 0 4px 0 color-mix(in srgb, var(--color-jade) 60%, black); }
+.btn-ghost { background: var(--color-card); border: 1px solid var(--color-line); }
+.card { background: var(--color-card); border: 1px solid var(--color-line); border-radius: 1.25rem; }
+@keyframes pop { 0% { transform: scale(.6); opacity: 0 } 70% { transform: scale(1.15) } 100% { transform: scale(1); opacity: 1 } }
+.pop { animation: pop .45s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .pop { animation: none; } }

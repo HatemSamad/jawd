@@ -1,103 +1,51 @@
-import Image from "next/image";
+"use client";
+import Link from "next/link";
+import { LEVELS, UNITS } from "@/data/lessons";
+import { useLang } from "@/lib/i18n";
+import { useProgress } from "@/lib/progress";
 
 export default function Home() {
+  const { t, lang } = useLang();
+  const p = useProgress();
   return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              src/app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
-
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
-        </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+    <div className="pt-8">
+      <section className="mb-10 text-center">
+        <h1 className="quran text-6xl text-jade">جود</h1>
+        <p className="mt-2 text-xl font-semibold">{t("tagline")}</p>
+        <p className="mt-2 text-muted">{t("heroSub")}</p>
+      </section>
+      {UNITS.map((u, ui) => {
+        const lv = LEVELS.filter((l) => l.unit === u.id);
+        return (
+          <section key={u.id} className="mb-10">
+            <div className="card mb-6 flex items-center gap-4 p-4" style={{ background: ui === 4 ? "var(--color-gold-soft)" : undefined }}>
+              <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-jade font-bold text-white">{ui + 1}</div>
+              <div>
+                <h2 className="text-lg font-bold">{u.title[lang]}</h2>
+                <p className="text-sm text-muted">{u.desc[lang]}</p>
+              </div>
+            </div>
+            <ol className="flex flex-col items-center gap-5">
+              {lv.map((l, i) => {
+                const s = p.stars[l.id] ?? 0;
+                const offset = [0, 60, 90, 60, 0, -60, -90, -60][(i + ui * 2) % 8];
+                return (
+                  <li key={l.id} style={{ transform: `translateX(${lang === "ar" ? -offset : offset}px)` }} className="flex flex-col items-center">
+                    <Link href={`/${l.kind}/${l.id}`} aria-label={l.title[lang]}
+                      className={`group relative grid h-20 w-20 place-items-center rounded-full text-3xl font-bold shadow-[0_6px_0] transition hover:-translate-y-0.5 ${s ? "bg-jade text-white shadow-[color-mix(in_srgb,var(--color-jade)_60%,black)]" : "bg-card text-jade shadow-line border-2 border-line"}`}>
+                      <span className="quran leading-none">{l.icon}</span>
+                      <span className="absolute -bottom-2 rounded-full bg-card px-2 text-[10px] font-semibold text-muted border border-line">{l.kind === "mirror" ? "📷 " + t("camera") : "🎙 " + t("mic")}</span>
+                    </Link>
+                    <span className="mt-3 text-sm font-semibold">{l.title[lang]}</span>
+                    <span className="text-gold" aria-label={`${s} stars`}>{"★".repeat(s)}<span className="text-line">{"★".repeat(3 - s)}</span></span>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        );
+      })}
+      <p className="mt-6 text-center text-xs text-muted">{t("privacy")} {t("teacher")}</p>
     </div>
   );
 }
