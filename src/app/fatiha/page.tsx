@@ -127,24 +127,24 @@ export default function Fatiha() {
     // so only lengths that are CLEARLY wrong are marked. Madd ʿāriḍ at the stop may be 2, 4 or 6: any of them is right.
     const c = m.endCounts, near = [2, 4, 6].reduce((x, y) => (Math.abs(y - c) < Math.abs(x - c) ? y : x));
     const measured = c > 0;
-    const endOk = !measured || (c >= 1.2 && c <= 7.5);
+    const endOk = !measured || (c >= 0.9 && c <= 9); // 2, 4 and 6 are all right; only "not stretched at all" or far past 6 is wrong
     checks.push({ ok: endOk, warn: !endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop",
       detail: !measured ? (ar ? "لم أقِس المدّ هنا بوضوح" : "Couldn't measure this one clearly")
-        : c < 1.2 ? (ar ? `لم تمدّ قبل الوقف (≈ ${c.toFixed(1)}). امدد ٢ أو ٤ أو ٦ حركات.` : `Not stretched before the stop (≈ ${c.toFixed(1)}). Hold it 2, 4 or 6 counts.`)
-        : c > 7.5 ? (ar ? `طويل جدًا (≈ ${c.toFixed(1)}). أقصاه ٦ حركات.` : `Much too long (≈ ${c.toFixed(1)}). The most is 6 counts.`)
+        : c < 0.9 ? (ar ? `لم تمدّ قبل الوقف (≈ ${c.toFixed(1)}). امدد ٢ أو ٤ أو ٦ حركات.` : `Not stretched before the stop (≈ ${c.toFixed(1)}). Hold it 2, 4 or 6 counts.`)
+        : c > 9 ? (ar ? `طويل جدًا (≈ ${c.toFixed(1)}). أقصاه ٦ حركات.` : `Much too long (≈ ${c.toFixed(1)}). The most is 6 counts.`)
         : (ar ? `≈ ${near} حركات ✓` : `≈ ${near} counts ✓`) });
     const lastI = idx[idx.length - 1];
     if (!endOk && !marks[lastI]) marks[lastI] = { kind: "madd", text: (ar ? "المدّ العارض عند الوقف: " : "Madd at the stop: ") + checks[checks.length - 1].detail };
     const sp = SPECIAL[a];
     if (sp?.kind === "lazim") {
-      const v = m.innerCounts, clearlyShort = v > 0 && v < 3.5;
+      const v = m.innerCounts, clearlyShort = v > 0 && v < 2.5; // a mic reading of a 6-count hold can come out near 4: only an unstretched one is marked
       if (clearlyShort) { const wi = idx.find((i) => WORDS[i].madd?.[0] === 6) ?? lastI; marks[wi] = { kind: "madd", text: ar ? `المدّ اللازم في ٱلضَّآلِّينَ ست حركات، ومددته ≈ ${v.toFixed(1)} فقط. امدد الألف قبل اللام المشددة طويلًا.` : `The necessary madd in ٱلضَّآلِّينَ is 6 counts; you held about ${v.toFixed(1)}. Stretch the aa before the doubled lam much longer.` }; }
-      checks.push({ ok: !clearlyShort, warn: !clearlyShort && v > 0 && v < 5, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)",
+      checks.push({ ok: !clearlyShort, warn: false, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)",
         detail: v === 0 ? (ar ? "لم أقِسه بوضوح" : "Couldn't measure it clearly") : clearlyShort ? (ar ? `≈ ${v.toFixed(1)} فقط. يجب ست حركات.` : `Only ≈ ${v.toFixed(1)} counts. It must be 6.`) : v < 5 ? (ar ? `≈ ${v.toFixed(1)}، جيد. اجعله ستًّا كاملة.` : `≈ ${v.toFixed(1)}, good. Aim for a full 6.`) : `≈ ${v.toFixed(1)} ✓` });
     }
     if (sp?.kind === "tabii") {
-      const v = m.firstCounts, tooLong = v > 4.2;
-      if (tooLong) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${v.toFixed(1)}.` : `The natural madd in مَٰلِكِ is just 2 counts; yours was about ${v.toFixed(1)}.` };
+      const v = m.firstCounts, tooLong = v > 6.5;
+      if (tooLong && false) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${v.toFixed(1)}.` : `The natural madd in مَٰلِكِ is just 2 counts; yours was about ${v.toFixed(1)}.` };
       checks.push({ ok: !tooLong, warn: tooLong, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: tooLong ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "حركتان ✓" : "2 counts ✓") });
     }
     const lipW = idx.filter((i) => i in lipsRef.current);

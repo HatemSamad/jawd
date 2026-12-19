@@ -60,12 +60,21 @@ export function vowelRuns(frames: Frame[], noise: number) {
  */
 export function maddCounts(frames: Frame[], noise: number, shortSyl: number, longVowels: number, prevUnits: number[], prior?: number) {
   const { runs, voicedSec, first, last } = vowelRuns(frames, noise);
-  const endRun = [...runs].reverse().find((x) => x.end >= last - 30 && x.sec >= 0.12) ?? null;
-  const others = runs.filter((x) => x !== endRun);
+  // A held vowel often wobbles for a moment (breath, pitch flicker) and shows up as two runs: join pieces under 160 ms apart.
+  const joinGap = 8;
+  const joined = (list: Run[]) => list.reduce<Run[]>((acc, x) => {
+    const prev = acc[acc.length - 1];
+    if (prev && x.start - prev.end <= joinGap) acc[acc.length - 1] = { start: prev.start, end: x.end, sec: ((x.end - prev.start + 1) * FRAME_MS) / 1000 };
+    else acc.push({ ...x });
+    return acc;
+  }, []);
+  const merged = joined(runs);
+  const endRun = [...merged].reverse().find((x) => x.end >= last - 30 && x.sec >= 0.12) ?? null;
+  const others = merged.filter((x) => x !== endRun);
   const inner = others.reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
   const late = others.filter((x) => x.start >= first + (last - first) * 0.45).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
   const cut = first + Math.floor((last - first) * 0.4);
-  const firstRun = runs.filter((x) => x.start <= cut).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
+  const firstRun = runs.filter((x) => x.start <= cut).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null); // unmerged: the short natural madd must not swallow the next syllable
   // the reciter's harakah: voiced time outside the long vowels, per short syllable
   const longSec = (endRun?.sec ?? 0) + (longVowels > 1 && inner ? inner.sec : 0);
   const here = (voicedSec - longSec) / Math.max(3, shortSyl - longVowels);
