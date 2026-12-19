@@ -12,6 +12,7 @@ import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import Celebration from "@/components/Celebration";
 import { BigButton, Guide, StepBar } from "@/components/KidSteps";
 import { Icon } from "@/components/Icons";
+import { sfx } from "@/lib/sfx";
 
 const LABEL: Record<Feature, { en: string; ar: string }> = {
   jawOpen: { en: "Jaw open", ar: "فتح الفك" }, pucker: { en: "Lip rounding", ar: "ضم الشفتين" }, spread: { en: "Lip spread", ar: "بسط الشفتين" },
@@ -142,9 +143,9 @@ export default function MirrorPage() {
         const shapeOk = bad.length === 0;
         let ok = shapeOk;
         if (isIshmam) {
-          const fail = (text: string, short: string) => { tries++; setWrong(text); setHint({ bad: true, text: short }); at = fresh(now); pauseUntil = now + 900; };
+          const fail = (text: string, short: string) => { tries++; sfx.wrong(); setWrong(text); setHint({ bad: true, text: short }); at = fresh(now); pauseUntil = now + 900; };
           const pass = () => {
-            setWrong(null); setFlash(ar ? `أحسنت! المستوى ${ip + 1} ✓` : `Level ${ip + 1} done ✓`); setTimeout(() => setFlash(null), 1500);
+            setWrong(null); sfx.correct(); setFlash(ar ? `أحسنت! المستوى ${ip + 1} ✓` : `Level ${ip + 1} done ✓`); setTimeout(() => setFlash(null), 1500);
             ip++; at = fresh(now); pauseUntil = now + 1600;
             if (ip >= 2) { finish((now - liveStart) / 1000); return true; }
             setPart(ip); setDemoKey((k) => k + 1); pausedRef.current = true; setIshWatch(true); return false;

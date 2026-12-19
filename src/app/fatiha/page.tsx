@@ -16,6 +16,7 @@ import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import CompareAyah, { type UserTake } from "@/components/CompareAyah";
 import { drawMouth, features, loadFaceLandmarker, resetMouthBox } from "@/lib/face";
 import { Icon } from "@/components/Icons";
+import { sfx } from "@/lib/sfx";
 import ALAFASY from "@/data/alafasy-fatiha.json";
 
 const UNIT = 0.32; // seconds per harakah: median of 7 professional reciters (data/fatiha-experts.json), until Jawd learns yours
@@ -81,7 +82,7 @@ export default function Fatiha() {
   useEffect(() => () => eng.current?.stop(), []);
 
   // One message at a time, in the dock, pointing at the word (replaces the old stacked popups)
-  const toast = (ok: boolean, text: string, w?: number, a?: number) => setLine({ ok, text, w, a });
+  const toast = (ok: boolean, text: string, w?: number, a?: number) => { setLine({ ok, text, w, a }); if (ok) sfx.correct(); };
   const mark = (i: number, m: Mark) => {
     const old = marksRef.current[i];
     if (old && PRIORITY.indexOf(old.kind) <= PRIORITY.indexOf(m.kind)) return;

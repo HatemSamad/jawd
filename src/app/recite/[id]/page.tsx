@@ -11,6 +11,7 @@ import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import Celebration from "@/components/Celebration";
 import { BigButton, Guide, StepBar } from "@/components/KidSteps";
 import { Icon } from "@/components/Icons";
+import { bumpRow, sfx } from "@/lib/sfx";
 
 const TEMPO = { slow: 0.6, medium: 0.45, fast: 0.33 } as const;
 type Tempo = keyof typeof TEMPO;
@@ -33,6 +34,7 @@ export default function RecitePage() {
   const [missed, setMissed] = useState<string[] | null>(null);
   const [coach, setCoach] = useState<{ text: string; ai: boolean } | null>(null);
   const [showCele, setShowCele] = useState(false);
+  const [row, setRow] = useState(0);
   const stopFlag = useRef({ stop: false });
 
   if (!l || l.kind !== "recite") return <p className="pt-10">Not found</p>;
@@ -68,7 +70,9 @@ export default function RecitePage() {
     const s = score(l!, metrics);
     const diff = sr && heard ? wordDiff(l!.ayat.map(ayah).join(" "), heard) : null;
     setM(metrics); setStars(s); setMissed(diff ? diff.missed : null);
-    if (s > 0) { award(l!.id, s); setShowCele(true); }
+    if (s > 0) award(l!.id, s);
+    setRow(bumpRow(s));
+    if (s === 3) sfx.correct(); else if (s === 2) sfx.almost(); else sfx.wrong();
     setPhase("done");
     const measured = l!.rule === "madd" ? { longestStretchCounts: +metrics.sustainCounts.toFixed(1) } : l!.rule === "ghunnah" ? { nasalHumCounts: +metrics.nasalCounts.toFixed(1) }
       : l!.rule === "qalqalah" ? { bounceDetected: metrics.qalqalah.detected, bounceStrength: +metrics.qalqalah.strength.toFixed(1) } : { pauses: metrics.pauses, expectedPauses: l!.expectedPauses };
@@ -116,7 +120,7 @@ export default function RecitePage() {
   const lit = beat % (N + 2) < N ? (beat % (N + 2)) + 1 : N;
 
   return (
-    <div className="mx-auto max-w-xl pt-4">
+    <div className="mx-auto max-w-xl pt-4 pb-56">
       <StepBar step={step} labels={labels} />
 
       {stage === "listen" && (
@@ -154,10 +158,8 @@ export default function RecitePage() {
                     <div className="grid w-full gap-3">
                       <div className="flex items-center justify-between gap-3"><span className="text-sm font-semibold text-lilac">{ar ? "مددت" : "You held"}</span><Dots n={N} lit={Math.round(l.rule === "madd" ? m.sustainCounts : m.nasalCounts)} size="h-6 w-6" /></div>
                       <div className="flex items-center justify-between gap-3"><span className="text-sm font-semibold text-lilac">{ar ? "الهدف" : "Goal"}</span><span className="text-sm font-semibold">{counts}</span></div>
-                      {coach && <p className="border-t border-white/15 pt-3 text-start">{coach.text}</p>}
                     </div>
                   ) : <p className="text-lg font-medium">{todo}</p>}
-                  {m && phase === "done" && !timed && coach && <p className="text-start">{coach.text}</p>}
                   <button onClick={record} aria-label="Record" className="grid h-24 w-24 place-items-center rounded-full bg-sun text-night transition active:scale-95"><Icon name="mic" className="h-10 w-10" /></button>
                   <span className="text-lg font-semibold">{phase === "done" ? (ar ? "حاول مرة أخرى" : "Try again") : (ar ? "اضغط واقرأ" : "Tap and recite")}</span>
                   <button onClick={listenAyah} className="btn btn-glass min-h-[44px] text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "استمع مرة أخرى" : "Listen again"}</button>
@@ -179,8 +181,26 @@ export default function RecitePage() {
         </div>
       )}
 
+      {m && phase === "done" && !showCele && (
+        <div role="status" className={`pop fixed inset-x-0 bottom-0 z-30 border-t-2 px-4 pt-4 pb-[max(env(safe-area-inset-bottom),16px)] ${stars === 3 ? "border-mint bg-[#0f3b33]" : stars === 2 ? "border-sun bg-[#3b2a07]" : "border-pink bg-[#3b0a25]"}`}>
+          <div className="mx-auto max-w-xl">
+            <div className={`flex items-center gap-2 text-2xl font-extrabold ${stars === 3 ? "text-mint" : stars === 2 ? "text-sun" : "text-pink"}`}>
+              <span className={`grid h-9 w-9 place-items-center rounded-full ${stars === 3 ? "bg-mint" : stars === 2 ? "bg-sun" : "bg-pink"} text-night`}><Icon name={stars >= 2 ? "check" : "x"} className="h-5 w-5" /></span>
+              {stars === 3 ? (ar ? "ممتاز!" : "Excellent!") : stars === 2 ? (ar ? "قريب جدًا!" : "Almost!") : (ar ? "ليس بعد" : "Not yet")}
+              {row >= 2 && <span className="ms-auto flex items-center gap-1 rounded-full bg-black/25 px-2.5 py-0.5 text-sm text-sun"><Icon name="fire" className="h-4 w-4" />{row}</span>}
+            </div>
+            <p className="mt-1.5 text-base text-white/90">{coach ? coach.text : ruleFeedback(l, m, stars, ar)}</p>
+            {coach?.ai && <p className="mt-1 text-xs text-white/50">{ar ? "شرح المدرّب: Nebius AI" : "Explained by the Nebius AI coach"}</p>}
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button onClick={record} className="btn btn-glass">{ar ? "حاول مرة أخرى" : "Try again"}</button>
+              <button onClick={() => (stars > 0 ? setShowCele(true) : record())} className={`btn ${stars === 3 ? "bg-mint text-night" : stars === 2 ? "btn-sun" : "btn-pink"}`}>{stars > 0 ? (ar ? "متابعة" : "Continue") : (ar ? "مرة أخرى" : "Again")}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {showCele && m && (
-        <Celebration stars={stars} onRetry={() => { setShowCele(false); record(); }} nextHref={next ? `/${next.kind}/${next.id}` : undefined}
+        <Celebration stars={stars} row={row} onRetry={() => { setShowCele(false); record(); }} nextHref={next ? `/${next.kind}/${next.id}` : undefined}
           rows={[{ label: ar ? "النتيجة" : "Result", value }, { label: ar ? "الهدف" : "Goal", value: goal }, { label: "XP", value: `+${stars * 10 + 5}` }]}>
           <button onClick={() => setShowCele(false)} className="btn btn-glass mt-4 w-full">{ar ? "ملاحظات المدرّب" : "See the coach's tips"}</button>
         </Celebration>
