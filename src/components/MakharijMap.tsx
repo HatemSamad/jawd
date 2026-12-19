@@ -27,8 +27,8 @@ function frame(ids: number[]): VB {
   w = Math.max(w, 240); h = Math.max(h, 180);
   return [(x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - h / 2, w, h];
 }
-const LILAC = "#c9b8ff";
-const GOLD = "#ffc83d";
+const LILAC = "#5D6660";
+const GOLD = "#B8902F";
 const DURATION = 400;
 
 const LABELS = {

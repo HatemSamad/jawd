@@ -7,84 +7,66 @@
 }
 
 @theme {
-  /* Night galaxy palette (from the Jawd logo) */
-  --color-night: #14053f;
-  --color-deep: #2a0b78;
-  --color-violet: #5b21d6;
-  --color-grape: #7c3aed;
-  --color-lilac: #c9b8ff;
-  --color-sun: #ffc83d;
-  --color-sun-dk: #c98a00;
-  --color-pink: #ff4fa0;
-  --color-mint: #3ee0a1;
-  --color-sky: #3ec8ff;
-  --color-orange: #ff8a3d;
-  /* legacy tokens (used by the Kiro-built map), remapped to the galaxy theme */
-  --color-sand: #14053f;
-  --color-card: #ffffff12;
-  --color-ink: #f7f2ff;
-  --color-muted: #c9b8ff;
-  --color-line: #ffffff26;
-  --color-jade: #8b5cf6;
-  --color-jade-soft: #8b5cf633;
-  --color-gold: #ffc83d;
-  --color-gold-soft: #ffc83d2e;
-  --color-rose: #ff4fa0;
+  /* Mushaf palette: ivory paper, deep green, quiet gold */
+  --color-night: #FBF8F1;   /* page ground (also the text colour on filled buttons) */
+  --color-deep: #123024;
+  --color-violet: #1E4636;
+  --color-grape: #1E4636;
+  --color-lilac: #5D6660;   /* secondary text */
+  --color-sun: #1E4636;     /* primary action */
+  --color-sun-dk: #123024;
+  --color-pink: #B4442F;    /* mistakes */
+  --color-mint: #2E7D57;    /* success */
+  --color-sky: #2F6690;
+  --color-orange: #B8641C;
+  --color-white: #1F2A24;   /* "white" text on the old dark theme becomes ink */
+  --color-paper: #FFFFFF;
+  /* legacy tokens (used by the Kiro-built map) */
+  --color-sand: #FBF8F1;
+  --color-card: #FFFFFF;
+  --color-ink: #1F2A24;
+  --color-muted: #5D6660;
+  --color-line: #E4DDCB;
+  --color-jade: #1E4636;
+  --color-jade-soft: #1E46361f;
+  --color-gold: #B8902F;
+  --color-gold-soft: #B8902F26;
+  --color-rose: #B4442F;
   --font-quran: "KFGQPC Uthmanic Hafs", var(--font-amiri-quran), serif;
-  --font-sans: var(--font-baloo), system-ui, sans-serif;
+  --font-sans: var(--font-plex), system-ui, sans-serif;
 }
 
-:root { color-scheme: dark;
-  --tj-silent: #a9a3c4; --tj-madd-normal: #ffc1e0; --tj-madd-sep: #ff8e3b; --tj-madd-conn: #ff5e8e;
-  --tj-madd-nec: #ff3b3b; --tj-ghunna: #34d27a; --tj-qalqala: #00deff; --tj-tafkhim: #7aa8ff; }
+:root { color-scheme: light;
+  --tj-silent: #9B9B9B; --tj-madd-normal: #B8742A; --tj-madd-sep: #D35400; --tj-madd-conn: #C0392B;
+  --tj-madd-nec: #8E1B1B; --tj-ghunna: #1E8449; --tj-qalqala: #1F6FB2; --tj-tafkhim: #2C3E9E; }
 
-html { background: var(--color-night); }
+html { background: #FBF8F1; }
 body { background: transparent; }
 body { color: var(--color-ink); font-family: var(--font-sans); overflow-x: clip; }
 @layer components { .quran { font-family: var(--font-quran); direction: rtl; line-height: 2.2; } }
 
-/* --- Sky backdrop --- */
-.sky { position: fixed; inset: 0; z-index: -1; overflow: hidden;
-  background:
-    radial-gradient(90% 60% at 85% -10%, #7c3aedcc, transparent 60%),
-    radial-gradient(70% 50% at 0% 30%, #ff4fa033, transparent 65%),
-    radial-gradient(120% 70% at 50% 110%, #5b21d6, transparent 70%),
-    linear-gradient(180deg, #24086a 0%, #14053f 55%, #1d0858 100%); }
-.stars, .stars2 { position: absolute; inset: -50%; background-repeat: repeat; animation: twinkle 4s ease-in-out infinite; }
-.stars { background-image: radial-gradient(1.5px 1.5px at 20px 30px, #fff, transparent), radial-gradient(1px 1px at 90px 120px, #fff, transparent),
-  radial-gradient(1.2px 1.2px at 160px 60px, #ffe8a8, transparent), radial-gradient(1px 1px at 230px 180px, #fff, transparent); background-size: 260px 220px; }
-.stars2 { background-image: radial-gradient(2px 2px at 60px 80px, #fff, transparent), radial-gradient(1.6px 1.6px at 200px 20px, #c9b8ff, transparent); background-size: 340px 300px; animation-delay: -2s; opacity: .7; }
-.blob { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .45; animation: drift 18s ease-in-out infinite alternate; }
-.hills { position: absolute; inset-inline: 0; bottom: 0; width: 100%; height: 26vh; min-height: 140px; }
-@keyframes twinkle { 50% { opacity: .45; } }
-@keyframes drift { to { transform: translate(40px, -30px) scale(1.15); } }
+/* --- Backdrop: plain paper --- */
+.sky { position: fixed; inset: 0; z-index: -1; background: #FBF8F1; }
+.sky > * { display: none; }
 
 /* --- Surfaces --- */
-.glass { background: linear-gradient(160deg, #ffffff1c, #ffffff0a); border: 1px solid #ffffff22; border-radius: 1.6rem;
-  box-shadow: inset 0 1px 0 #ffffff30, 0 10px 30px #0b022a66; backdrop-filter: blur(10px); }
-.hero { position: relative; isolation: isolate; overflow: hidden; border-radius: 1.8rem; color: #fff;
-  --h: #5b21d6; --lip: #2a0b78; --x: 100%;
-  background:
-    radial-gradient(80% 90% at var(--x) 0%, color-mix(in oklab, #c084fc 70%, transparent), transparent 70%),
-    radial-gradient(70% 80% at calc(100% - var(--x)) 100%, color-mix(in oklab, var(--lip) 85%, transparent), transparent 75%),
-    linear-gradient(160deg, var(--h) 0%, color-mix(in oklab, var(--h) 55%, var(--lip)) 100%);
-  box-shadow: inset 0 2px 0 #ffffff45, 0 7px 0 var(--lip), 0 18px 40px #0b022a80; }
-.hero::after { content: ""; position: absolute; inset: 0; z-index: -1; opacity: .35;
-  background-image: radial-gradient(1.4px 1.4px at 30px 40px, #fff, transparent), radial-gradient(1px 1px at 110px 90px, #fff, transparent), radial-gradient(1.6px 1.6px at 170px 20px, #ffe8a8, transparent);
-  background-size: 200px 130px; }
+.glass { background: #FFFFFF; border: 1px solid #E4DDCB; border-radius: 1.4rem; }
+.hero { position: relative; isolation: isolate; overflow: hidden; border-radius: 1.4rem; color: #FBF8F1; background: #1E4636; }
+.hero .text-lilac, .hero .text-white\/85, .hero .text-white\/90, .hero .text-white { color: #E6EDE7; }
+.sheet { background: #FBF8F1; border: 1px solid #E4DDCB; border-radius: 1.6rem; }
+.frame { border: 1px solid #B89B5E; border-radius: 1.2rem; padding: 5px; background: #fff; }
+.frame > * { border: 1px solid #D9C9A2; border-radius: .9rem; }
 
 /* --- Buttons --- */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border-radius: 1.1rem; padding: .8rem 1.4rem;
-  font-weight: 800; min-height: 48px; transition: transform .08s, box-shadow .08s, filter .15s; cursor: pointer; }
-.btn:hover { filter: brightness(1.06); }
-.btn:active { transform: translateY(4px); }
-.btn-sun { background: linear-gradient(180deg, #ffd666, #ffb81f); color: #3a1400; box-shadow: 0 5px 0 #c98a00, 0 10px 20px #ffb81f40; }
-.btn-sun:active { box-shadow: 0 1px 0 #c98a00; }
-.btn-pink { background: linear-gradient(180deg, #ff74b5, #ff3d94); color: #fff; box-shadow: 0 5px 0 #b81d66; }
-.btn-pink:active { box-shadow: 0 1px 0 #b81d66; }
-.btn-glass { background: #ffffff1a; color: #fff; border: 1px solid #ffffff30; box-shadow: 0 4px 0 #0b022a80; }
-.btn-glass:active { box-shadow: 0 0 0 #0000; }
-:focus-visible { outline: 3px solid var(--color-sun); outline-offset: 3px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border-radius: 999px; padding: .8rem 1.5rem;
+  font-weight: 600; min-height: 48px; transition: background-color .15s, transform .08s; cursor: pointer; }
+.btn:active { transform: scale(.98); }
+.btn-sun { background: #1E4636; color: #FBF8F1; }
+.btn-sun:hover { background: #123024; }
+.btn-pink { background: #B4442F; color: #FBF8F1; }
+.btn-glass { background: #FFFFFF; color: #1F2A24; border: 1px solid #E1D9C6; }
+.btn-glass:hover { background: #F3EEE2; }
+:focus-visible { outline: 3px solid #B8902F; outline-offset: 3px; }
 
 /* --- Tajweed colours (from the Tajweed project, night palette) --- */
 .tj-silent { color: var(--tj-silent); } .tj-madd-normal { color: var(--tj-madd-normal); } .tj-madd-sep { color: var(--tj-madd-sep); }
@@ -92,19 +74,19 @@ body { color: var(--color-ink); font-family: var(--font-sans); overflow-x: clip;
 .tj-qalqala { color: var(--tj-qalqala); } .tj-tafkhim { color: var(--tj-tafkhim); }
 
 /* --- Motion --- */
-@keyframes pop { 0% { transform: scale(.5); opacity: 0 } 70% { transform: scale(1.12) } 100% { transform: scale(1); opacity: 1 } }
-.pop { animation: pop .5s cubic-bezier(.2,.9,.3,1.3) both; }
+@keyframes pop { from { transform: translateY(6px) } to { transform: none } }
+.pop { animation: pop .3s ease-out; }
 @keyframes float { 50% { transform: translateY(-6px) rotate(-2deg); } }
-.float { animation: float 3.2s ease-in-out infinite; }
+.float { }
 @keyframes bob { 50% { transform: translateY(-5px); } }
-.bob { animation: bob 1.5s ease-in-out infinite; }
+.bob { }
 @keyframes spin { to { transform: rotate(360deg); } }
 .rays { position: absolute; left: 50%; top: 50%; width: 160vmax; height: 160vmax; margin: -80vmax 0 0 -80vmax; animation: spin 24s linear infinite;
-  background: repeating-conic-gradient(from 0deg, #ffc83d22 0 8deg, transparent 8deg 22deg); mask: radial-gradient(circle, #000 0, transparent 60%); }
+  background: repeating-conic-gradient(from 0deg, #B8902F1a 0 8deg, transparent 8deg 22deg); mask: radial-gradient(circle, #000 0, transparent 60%); }
 .confetti { position: absolute; top: -14px; width: 9px; height: 15px; border-radius: 3px; animation: fall linear forwards; }
 @keyframes fall { to { top: 110%; transform: rotate(600deg) translateX(40px); } }
 @keyframes glow { 50% { box-shadow: 0 0 0 6px #ffc83d55, 0 0 30px #ffc83d88; } }
-.glow { animation: glow 1.8s ease-in-out infinite; }
+.glow { box-shadow: 0 0 0 2px #1E4636; }
 @keyframes wiggle { 25% { transform: rotate(-4deg) } 75% { transform: rotate(4deg) } }
-.tile:hover .tile-glyph { animation: wiggle .4s ease-in-out 2; }
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .confetti { display: none; } }

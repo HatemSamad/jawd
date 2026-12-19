@@ -243,8 +243,8 @@ export default function MirrorPage() {
       {watching && (
         <div className="pop mt-5 grid gap-4">
           <div className="flex items-center gap-3">
-            <div className="grid h-14 w-14 place-items-center rounded-2xl text-3xl text-white shadow-[0_5px_0_rgba(0,0,0,.25)]" style={{ background: `linear-gradient(160deg, ${u.color}, ${u.lip})` }}><span className="quran leading-none">{l.icon}</span></div>
-            <div className="min-w-0 flex-1"><h1 className="text-2xl font-extrabold sm:text-3xl">{l.title[lang]}</h1>{isIshmam && <span className="rounded-full bg-sun px-3 py-0.5 text-sm font-extrabold text-night">{ar ? `المستوى ${part + 1} من ٢` : `Level ${part + 1} of 2`}</span>}</div>
+            <div className="grid h-14 w-14 place-items-center rounded-2xl bg-[#F3EEE2] text-3xl text-[#1E4636]"><span className="quran leading-none">{l.icon}</span></div>
+            <div className="min-w-0 flex-1"><h1 className="text-2xl font-semibold sm:text-3xl">{l.title[lang]}</h1>{isIshmam && <span className="rounded-full bg-sun px-3 py-0.5 text-sm font-semibold text-night">{ar ? `المستوى ${part + 1} من ٢` : `Level ${part + 1} of 2`}</span>}</div>
           </div>
           <Guide text={guideWatch} ar={ar} />
           <div className="glass grid place-items-center p-5">
@@ -270,40 +270,40 @@ export default function MirrorPage() {
       {phase !== "watch" && phase !== "gate" && (
         <div className={`mt-4 ${ishWatch ? "hidden" : ""}`}>
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            {isIshmam && <span className="rounded-full bg-sun px-3 py-1 text-sm font-extrabold text-night">{ar ? `المستوى ${part + 1} من ٢ · ${P.mode}` : `Level ${part + 1} of 2 · ${P.mode}`}</span>}
-            <span className="text-lg font-extrabold">{tryGuide}</span>
+            {isIshmam && <span className="rounded-full bg-sun px-3 py-1 text-sm font-semibold text-night">{ar ? `المستوى ${part + 1} من ٢ · ${P.mode}` : `Level ${part + 1} of 2 · ${P.mode}`}</span>}
+            <span className="text-lg font-semibold">{tryGuide}</span>
           </div>
-          <div className="relative overflow-hidden rounded-[2rem] border-4 bg-night shadow-[0_8px_0_#0b022a]" style={{ aspectRatio: "4 / 3", borderColor: hint.bad ? "#ff4fa0" : hold > 0.05 ? "#3ee0a1" : "#ffc83d" }}>
+          <div className="relative overflow-hidden rounded-[1.6rem] border-2 bg-[#1F2A24]" style={{ aspectRatio: "4 / 3", borderColor: hint.bad ? "#B4442F" : hold > 0.05 ? "#2E7D57" : "#B8902F" }}>
             <video ref={video} playsInline muted className="hidden" />
             <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
-            <div className="absolute end-3 top-3 rounded-2xl bg-night/75 p-1.5" title={ar ? "الشكل المطلوب" : "Target shape"}>
-              {isIshmam ? <Mouth key={`t${part}`} shape="ishmam" frames={P.frames} className="w-24" /> : <Mouth shape={l.shape} className="w-24" />}
+            <div className="absolute end-2 top-2 rounded-2xl border border-[#E4DDCB] bg-[#FBF8F1]/90 p-1 sm:end-3 sm:top-3" title={ar ? "الشكل المطلوب" : "Target shape"}>
+              {isIshmam ? <Mouth key={`t${part}`} shape="ishmam" frames={P.frames} className="w-16 sm:w-24" /> : <Mouth shape={l.shape} className="w-16 sm:w-24" />}
             </div>
-            {phase === "loading" && <div className="absolute inset-0 grid place-items-center text-lg font-bold"><span className="bob">{ar ? "جارٍ تجهيز المرآة…" : "Getting the mirror ready…"}</span></div>}
+            {phase === "loading" && <div className="absolute inset-0 grid place-items-center text-lg font-medium text-[#FBF8F1]"><span>{ar ? "جارٍ تجهيز المرآة…" : "Getting the mirror ready…"}</span></div>}
             {phase === "calib" && (
-              <div className="absolute inset-x-4 top-4 me-28 rounded-2xl bg-night/80 p-3 text-center font-bold">
+              <div className="absolute inset-x-3 top-3 me-24 rounded-2xl bg-[#FBF8F1]/95 p-3 text-center text-sm font-medium sm:me-32 sm:text-base">
                 {ar ? "أرخِ فمك لثانية…" : "Relax your mouth for a second…"}
                 <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/20"><div className="h-full bg-sun" style={{ width: `${calib * 100}%` }} /></div>
               </div>
             )}
             {phase === "live" && hint.text && (
-              <div className={`absolute inset-x-3 bottom-3 flex items-center gap-2 rounded-2xl p-3 text-lg font-extrabold shadow-[0_4px_0_rgba(0,0,0,.25)] ${hint.bad ? "bg-pink text-white" : "bg-white text-night"}`}>
-                <img src="/logo.png" alt="" className="h-9 w-9 rounded-lg" />{hint.text}
+              <div className={`absolute inset-x-3 bottom-3 flex items-center gap-2 rounded-2xl p-3 text-base font-semibold sm:text-lg ${hint.bad ? "bg-pink text-[#FBF8F1]" : "bg-[#FBF8F1] text-[#1F2A24]"}`}>
+                {hint.text}
               </div>
             )}
           </div>
-          <div className="mt-3 h-7 overflow-hidden rounded-full bg-white/15"><div className="h-full rounded-full bg-mint shadow-[inset_0_-5px_0_rgba(0,0,0,.15)] transition-[width] duration-150" style={{ width: `${hold * 100}%` }} /></div>
-          {flash && <div className="pop mt-3 rounded-2xl bg-mint p-3 text-center text-lg font-extrabold text-night">{flash}</div>}
+          <div className="mt-3 h-3 overflow-hidden rounded-full bg-[#EFE9DB]"><div className="h-full rounded-full bg-mint transition-[width] duration-150" style={{ width: `${hold * 100}%` }} /></div>
+          {flash && <div className="pop mt-3 rounded-2xl bg-mint p-3 text-center text-lg font-semibold text-night">{flash}</div>}
           {wrong && !flash && (
             <div className="pop mt-3 rounded-2xl border-2 border-pink bg-pink/15 p-4">
-              <div className="flex items-center gap-2 text-lg font-extrabold text-pink"><Icon name="x" className="h-5 w-5" />{ar ? "ما الخطأ؟" : "What went wrong"}</div>
+              <div className="flex items-center gap-2 text-lg font-semibold text-pink"><Icon name="x" className="h-5 w-5" />{ar ? "ما الخطأ؟" : "What went wrong"}</div>
               <p className="mt-1 font-bold">{wrong}</p>
               <p className="mt-1 text-sm text-lilac">{ar ? "حاول مرة أخرى، أنت قادر!" : "Try again, you can do it!"}</p>
             </div>
           )}
           {feat && phase === "live" && (
             <details className="glass mt-3 p-3">
-              <summary className="cursor-pointer text-sm font-extrabold text-lilac">{ar ? "🔍 تفاصيل القياس (للكبار)" : "🔍 Measurement details (for grown-ups)"}</summary>
+              <summary className="cursor-pointer text-sm font-semibold text-lilac">{ar ? "🔍 تفاصيل القياس (للكبار)" : "🔍 Measurement details (for grown-ups)"}</summary>
               <div className="mt-3 grid gap-3">
                 {l.conds.map((c) => {
                   const v = feat[c.f], max = c.f === "lipGap" ? 0.3 : 1;

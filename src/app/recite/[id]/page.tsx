@@ -53,7 +53,7 @@ export default function RecitePage() {
     const sr = speech(); sr?.start();
     const t0 = performance.now();
     const { frames, noise } = await recordUtterance({ silenceMs: l!.rule === "waqf" ? 2200 : 1300, signal: stopFlag.current,
-      onLevel: (r) => { setLv((p) => [...p.slice(-47), r]); setBeat(Math.floor((performance.now() - t0) / (unit * 1000))); } });
+      onLevel: (r) => { setLv((p) => [...p.slice(-47), r]); setBeat(Math.floor((performance.now() - t0) / ((savedUnit() ?? 0.32) * 1000))); } });
     setPhase("busy");
     const heard = sr ? await sr.stop() : "";
     const metrics = analyse(frames, noise, l!.rule === "ghunnah" ? savedUnit() ?? unit : unit);
@@ -89,74 +89,93 @@ export default function RecitePage() {
   const step: 0 | 1 | 2 = phase === "done" ? 2 : stage === "listen" ? 0 : 1;
   const labels: [string, string, string] = ar ? ["استمع", "دورك", "النجوم"] : ["Listen", "Your turn", "Stars"];
   const listenAyah = () => new Audio(audioUrl(l.ayat[0])).play().catch(() => {});
-  const Ayah = ({ big }: { big?: boolean }) => (
-    <p className={`quran text-center leading-loose text-white ${big ? "text-4xl sm:text-5xl" : "text-2xl sm:text-3xl"}`} dir="rtl">
-      {i < 0 ? text : <>{text.slice(0, i)}<span className="rounded-xl bg-sun px-2 text-night">{l.focus}</span>{text.slice(i + l.focus.length)}</>}
+  // One plain instruction: what to do, and for how many counts.
+  const tg = l.target ?? [];
+  const N = timed ? Math.max(2, ...tg) : 0;
+  const counts = tg.length > 1 ? (ar ? `${tg.join(" أو ")} حركات` : `${tg.slice(0, -1).join(", ")} or ${tg[tg.length - 1]} counts`) : (ar ? `${tg[0] ?? 2} حركات` : `${tg[0] ?? 2} counts`);
+  const todo = l.rule === "madd" ? (ar ? `امدد الحرف في «${l.focus}» ${counts}.` : `Hold the stretch in «${l.focus}» for ${counts}.`)
+    : l.rule === "ghunnah" ? (ar ? `أبقِ الغنّة في «${l.focus}» ${counts}.` : `Keep the nasal hum in «${l.focus}» for ${counts}.`) : l.how[lang];
+  const pace = ar ? "عُدّ مع النقاط: كل نقطة حركة واحدة." : "Count along with the dots: one dot is one count.";
+  const Dots = ({ n, lit, size = "h-9 w-9" }: { n: number; lit: number; size?: string }) => (
+    <div className="flex flex-wrap justify-center gap-3" aria-label={`${lit} of ${n}`}>
+      {Array.from({ length: n }).map((_, k) => <span key={k} className={`${size} rounded-full border-2 transition-colors duration-300 ${k < lit ? "border-[#1E4636] bg-[#1E4636]" : "border-[#D6CDB8] bg-transparent"} ${tg.length > 1 && tg.includes(k + 1) ? "ring-2 ring-[#B8902F] ring-offset-2 ring-offset-[#FFFFFF]" : ""}`} />)}
+    </div>
+  );
+  const Ayah = () => (
+    <p className="quran text-center text-xl leading-loose text-lilac sm:text-2xl" dir="rtl">
+      {i < 0 ? text : <>{text.slice(0, i)}<span className="rounded-lg bg-[#E3ECE5] px-1.5 text-[#1E4636]">{l.focus}</span>{text.slice(i + l.focus.length)}</>}
     </p>
   );
+  const Word = () => (
+    <div className="frame"><div className="grid justify-items-center gap-1 px-4 py-6 text-center">
+      <p className="quran text-6xl leading-[1.6] sm:text-7xl" dir="rtl">{l.focus}</p>
+      <Ayah />
+    </div></div>
+  );
+  // the pace dots fill one by one at the learner's harakah, then rest for two beats and start again
+  const lit = beat % (N + 2) < N ? (beat % (N + 2)) + 1 : N;
 
   return (
-    <div className="mx-auto max-w-3xl pt-4">
+    <div className="mx-auto max-w-xl pt-4">
       <StepBar step={step} labels={labels} />
 
       {stage === "listen" && (
-        <div className="pop mt-5 grid gap-4">
-          <section className="hero p-5" style={{ ["--h" as string]: u.color, ["--lip" as string]: u.lip }}>
-            <div className="flex items-center justify-between gap-2"><h1 className="text-2xl font-extrabold sm:text-3xl">{l.title[lang]}</h1><span className="rounded-full bg-black/20 px-3 py-1 text-sm font-bold">{ar ? "الهدف: " : "Goal: "}{goal}</span></div>
-            <div className="mt-3"><Ayah big /></div>
-          </section>
-          <Guide text={`${ar ? "استمع أولًا للشيخ مشاري." : "First, listen to Sheikh Mishary."} ${l.how[lang]}`} ar={ar} />
+        <div className="pop mt-6 grid gap-5">
+          <h1 className="text-center text-xl font-semibold">{l.title[lang]}</h1>
+          <Word />
+          <Guide text={`${ar ? "استمع أولًا للشيخ مشاري." : "First, listen to Sheikh Mishary."} ${todo}`} ar={ar} />
           <div className="grid gap-3 sm:grid-cols-2">
-            <BigButton icon="play" tone="mint" onClick={listenAyah}>{ar ? "استمع" : "Listen"}</BigButton>
-            <BigButton icon="mic" tone="pink" onClick={() => setStage("try")}>{ar ? "دوري!" : "My turn!"}</BigButton>
+            <button onClick={listenAyah} className="btn btn-glass min-h-[68px] text-lg"><Icon name="play" className="h-5 w-5" />{ar ? "استمع" : "Listen"}</button>
+            <BigButton icon="mic" onClick={() => setStage("try")}>{ar ? "دوري" : "My turn"}</BigButton>
           </div>
         </div>
       )}
 
       {stage === "try" && (
-        <div className="pop mt-5 grid gap-4">
-          <div className="glass p-4"><Ayah /></div>
+        <div className="pop mt-6 grid gap-5">
+          <Word />
           {!ready ? (
             <>
               <Guide text={ar ? "يحتاج جود أن يسمعك. اضغط الزر ثم «Allow»." : "Jawd needs to hear you. Press the button, then press Allow."} ar={ar} />
               <div className="glass"><PermissionGate kind="mic" state={perm} onAllow={allow} /></div>
             </>
           ) : (
-            <div className="glass grid justify-items-center gap-3 p-6 text-center">
+            <div className="glass grid justify-items-center gap-4 p-6 text-center">
               {phase === "rec" ? (
                 <>
-                  {timed && <div className="flex gap-2" aria-hidden>{Array.from({ length: 6 }).map((_, k) => <span key={k} className={`grid h-11 w-11 place-items-center rounded-full text-lg font-extrabold transition ${k === beat % 6 ? "scale-125 bg-sun text-night" : "bg-white/10"}`}>{k + 1}</span>)}</div>}
-                  <div className="flex h-16 items-center gap-[3px]" aria-hidden>
-                    {Array.from({ length: 48 }).map((_, k) => { const v = lv[k - (48 - lv.length)] ?? 0; return <span key={k} className="w-1.5 rounded-full bg-mint" style={{ height: `${Math.max(4, Math.min(64, v * 900))}px`, opacity: v ? 1 : 0.25 }} />; })}
-                  </div>
-                  <button onClick={() => (stopFlag.current.stop = true)} aria-label="Stop" className="grid h-28 w-28 place-items-center rounded-full border-4 border-pink bg-white/10"><span className="h-10 w-10 rounded-xl bg-pink" /></button>
-                  <p className="text-lg font-extrabold">{ar ? "اقرأ الآن… سأتوقف وحدي عندما تسكت" : "Recite now… I'll stop by myself when you're quiet"}</p>
+                  <p className="text-lg font-medium">{todo}</p>
+                  {timed && <><Dots n={N} lit={lit} /><p className="text-sm text-lilac">{pace}</p></>}
+                  <button onClick={() => (stopFlag.current.stop = true)} aria-label="Stop" className="grid h-20 w-20 place-items-center rounded-full bg-[#1E4636]"><span className="h-6 w-6 rounded-md bg-[#FBF8F1]" /></button>
+                  <p className="text-sm text-lilac">{ar ? "سأتوقف وحدي عندما تسكت" : "I'll stop by myself when you're quiet"}</p>
                 </>
-              ) : phase === "busy" ? <p className="bob py-10 text-2xl font-extrabold">{ar ? "جود يستمع لقراءتك…" : "Jawd is checking your recitation…"}</p> : (
+              ) : phase === "busy" ? <p className="py-10 text-xl font-medium">{ar ? "جود يستمع لقراءتك…" : "Jawd is checking your recitation…"}</p> : (
                 <>
-                  <button onClick={record} aria-label="Record" className="grid h-36 w-36 place-items-center rounded-full bg-gradient-to-b from-[#ff74b5] to-[#ff3d94] text-white shadow-[0_8px_0_#b81d66,0_0_0_14px_#ff4fa033] transition hover:scale-105 active:translate-y-1"><Icon name="mic" className="h-16 w-16" /></button>
-                  <span className="text-2xl font-extrabold">{phase === "done" ? (ar ? "حاول مرة أخرى" : "Try again") : (ar ? "اضغط واقرأ" : "Tap and recite")}</span>
-                  <button onClick={listenAyah} className="btn btn-glass text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "استمع مرة أخرى" : "Listen again"}</button>
+                  {m && phase === "done" && timed ? (
+                    <div className="grid w-full gap-3">
+                      <div className="flex items-center justify-between gap-3"><span className="text-sm font-semibold text-lilac">{ar ? "مددت" : "You held"}</span><Dots n={N} lit={Math.round(l.rule === "madd" ? m.sustainCounts : m.nasalCounts)} size="h-6 w-6" /></div>
+                      <div className="flex items-center justify-between gap-3"><span className="text-sm font-semibold text-lilac">{ar ? "الهدف" : "Goal"}</span><span className="text-sm font-semibold">{counts}</span></div>
+                      {coach && <p className="border-t border-[#EFE9DB] pt-3 text-start">{coach.text}</p>}
+                    </div>
+                  ) : <p className="text-lg font-medium">{todo}</p>}
+                  {m && phase === "done" && !timed && coach && <p className="text-start">{coach.text}</p>}
+                  <button onClick={record} aria-label="Record" className="grid h-24 w-24 place-items-center rounded-full bg-[#1E4636] text-[#FBF8F1] transition active:scale-95"><Icon name="mic" className="h-10 w-10" /></button>
+                  <span className="text-lg font-semibold">{phase === "done" ? (ar ? "حاول مرة أخرى" : "Try again") : (ar ? "اضغط واقرأ" : "Tap and recite")}</span>
+                  <button onClick={listenAyah} className="btn btn-glass min-h-[44px] text-sm"><Icon name="play" className="h-4 w-4" />{ar ? "استمع مرة أخرى" : "Listen again"}</button>
                 </>
               )}
             </div>
           )}
 
           {m && phase === "done" && (
-            <>
-              <div className="hero p-5">
-                <h2 className="flex items-center gap-2 font-extrabold"><img src="/logo.png" alt="" className="h-8 w-8 rounded-lg" />{ar ? "المدرّب" : "Coach"}{coach?.ai && <span className="rounded-full bg-white/20 px-2 text-xs">AI · Nebius</span>}</h2>
-                <p className="mt-2 text-lg">{coach ? coach.text : "…"}</p>
-              </div>
-              <details className="glass p-4">
-                <summary className="cursor-pointer text-sm font-extrabold text-lilac">{ar ? "🔍 ما قاسه جود (للكبار)" : "🔍 What Jawd measured (for grown-ups)"}</summary>
-                <p className="mt-2 text-3xl font-extrabold text-sun">{value}</p>
-                <Envelope env={m.envelope} thr={m.threshold} hl={hl as [number, number] | null} />
-                <p className="mt-2 text-sm">{missed === null ? (ar ? "فحص الكلمات يحتاج كروم" : "Word check needs Chrome") : missed.length === 0 ? (ar ? "✓ سُمعت كل الكلمات" : "✓ Every word heard") : <>{ar ? "كلمات فائتة: " : "Missed: "}<span className="quran text-xl text-pink">{missed.join("، ")}</span></>}</p>
-              </details>
-            </>
+            <details className="glass p-4">
+              <summary className="cursor-pointer text-sm font-semibold text-lilac">{ar ? "ما قاسه جود (للكبار)" : "What Jawd measured (for grown-ups)"}</summary>
+              <p className="mt-2 text-2xl font-semibold text-[#1E4636]">{value}</p>
+              <Envelope env={m.envelope} thr={m.threshold} hl={hl as [number, number] | null} />
+              <p className="mt-2 text-sm">{missed === null ? (ar ? "فحص الكلمات يحتاج كروم" : "Word check needs Chrome") : missed.length === 0 ? (ar ? "سُمعت كل الكلمات ✓" : "Every word heard ✓") : <>{ar ? "كلمات فائتة: " : "Missed: "}<span className="quran text-xl text-pink">{missed.join("، ")}</span></>}</p>
+              {coach?.ai && <p className="mt-2 text-xs text-lilac">{ar ? "ملاحظات المدرّب: Nebius AI" : "Coach feedback: Nebius AI"}</p>}
+            </details>
           )}
-          {stars === 0 && phase === "done" && <p className="text-center text-lg font-bold text-pink">{ar ? "لم نسمعك جيدًا. اقترب من المايك." : "We couldn't hear you well. Move closer to the mic."}</p>}
+          {stars === 0 && phase === "done" && <p className="text-center font-medium text-pink">{ar ? "لم نسمعك جيدًا. اقترب من المايك." : "We couldn't hear you well. Move closer to the mic."}</p>}
         </div>
       )}
 
@@ -174,8 +193,8 @@ function Envelope({ env, thr, hl }: { env: number[]; thr: number; hl: [number, n
   const max = Math.max(...env, thr * 2, 1e-3), w = 300, h = 70, bw = w / Math.max(env.length, 1);
   return (
     <svg viewBox={`0 0 ${w} ${h}`} className="mt-3 w-full" role="img" aria-label="Loudness over time">
-      {hl && hl[1] > hl[0] && <rect x={hl[0] * bw} y={0} width={(hl[1] - hl[0]) * bw} height={h} rx="6" fill="#ffc83d33" />}
-      {env.map((v, i) => { const bh = Math.max(1, (v / max) * (h - 4)); return <rect key={i} x={i * bw} y={h - bh} width={Math.max(1, bw - 0.6)} height={bh} rx={0.8} fill={v > thr ? "#3ee0a1" : "#ffffff30"} />; })}
+      {hl && hl[1] > hl[0] && <rect x={hl[0] * bw} y={0} width={(hl[1] - hl[0]) * bw} height={h} rx="6" fill="#B8902F33" />}
+      {env.map((v, i) => { const bh = Math.max(1, (v / max) * (h - 4)); return <rect key={i} x={i * bw} y={h - bh} width={Math.max(1, bw - 0.6)} height={bh} rx={0.8} fill={v > thr ? "#2E7D57" : "#1F2A2430"} />; })}
     </svg>
   );
 }

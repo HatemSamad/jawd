@@ -20,6 +20,8 @@ const ease = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 
 const cx = 100, cy = 78;
 
 /** One step of a demo sequence: a shape (or relaxed lips) held for `ms`, with an optional caption. */
+/** Demos play this many times slower than the timings in the data, so a child can follow each step. */
+const SLOW = 2.5;
 export type MouthFrame = { s: Shape | "rest"; ms: number; cap?: string; voice?: boolean };
 const PS = (s: Shape | "rest") => (s === "rest" ? REST : SHAPES[s]);
 
@@ -30,7 +32,7 @@ export default function Mouth({ shape, animate = true, className = "w-48", live,
     if (!frames?.length) return;
     let raf = 0; const t0 = performance.now(); const total = frames.reduce((x, f) => x + f.ms, 0);
     const loop = (now: number) => {
-      let c = (now - t0) % total, i = 0;
+      let c = ((now - t0) / SLOW) % total, i = 0;
       while (c >= frames[i].ms) { c -= frames[i].ms; i++; }
       setFr({ i, k: ease(Math.min(1, c / Math.min(260, frames[i].ms * 0.5))) });
       raf = requestAnimationFrame(loop);
@@ -102,7 +104,7 @@ export default function Mouth({ shape, animate = true, className = "w-48", live,
         </g>
       )}
       {/* movement arrows */}
-      <g opacity={arrowsOn ? 1 : 0} style={{ transition: "opacity .25s" }} stroke="#ffc83d" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" fill="none">
+      <g opacity={arrowsOn ? 1 : 0} style={{ transition: "opacity .25s" }} stroke="#B8902F" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" fill="none">
         {cs === "open" && <path d="M100 126 v20 m-8 -8 l8 8 l8 -8" />}
         {(cs === "round" || cs === "ishmam") && <><path d="M30 78 h22 m-8 -8 l8 8 l-8 8" /><path d="M170 78 h-22 m8 -8 l-8 8 l8 8" /></>}
         {cs === "spread" && <><path d="M36 78 h-22 m8 -8 l-8 8 l8 8" /><path d="M164 78 h22 m-8 -8 l8 8 l-8 8" /></>}
@@ -110,7 +112,7 @@ export default function Mouth({ shape, animate = true, className = "w-48", live,
         {cs === "fa" && <path d="M128 112 q12 -14 -6 -26 m2 9 l-2 -9 l9 1" />}
       </g>
       {cs === "ishmam" && arrowsOn && (
-        <g transform="translate(150 118)"><circle r="16" fill="#14053f" /><path d="M-8 -4 h5 l6 -6 v20 l-6 -6 h-5z" fill="#fff" /><path d="M6 -6 l8 12 M14 -6 l-8 12" stroke="#ff4fa0" strokeWidth="3" strokeLinecap="round" /></g>
+        <g transform="translate(150 118)"><circle r="16" fill="#FBF8F1" /><path d="M-8 -4 h5 l6 -6 v20 l-6 -6 h-5z" fill="#fff" /><path d="M6 -6 l8 12 M14 -6 l-8 12" stroke="#B4442F" strokeWidth="3" strokeLinecap="round" /></g>
       )}
     </svg>
   );
@@ -118,7 +120,7 @@ export default function Mouth({ shape, animate = true, className = "w-48", live,
   return (
     <div className="grid justify-items-center">
       {svg}
-      <div className={`mt-1 flex min-h-9 items-center gap-2 rounded-full px-4 py-1 text-lg font-extrabold transition ${cur.voice ? "bg-sun text-night" : cur.s === "rest" ? "bg-white/10 text-lilac" : "bg-grape text-white"}`}>
+      <div className={`mt-1 flex min-h-9 items-center gap-2 rounded-full px-4 py-1 text-lg font-semibold transition ${cur.voice ? "bg-sun text-night" : cur.s === "rest" ? "bg-white/10 text-lilac" : "bg-[#E7EDE8] text-[#1E4636]"}`}>
         <span className="text-xs">{cur.voice ? "🔊" : cur.s === "rest" ? "" : "🤫"}</span><span className="quran-ish">{cur.cap ?? ""}</span>
       </div>
       <div className="mt-2 flex w-full max-w-xs gap-1">{frames!.map((f, i) => <span key={i} className={`h-1.5 rounded-full ${i === fr.i ? "bg-sun" : "bg-white/20"}`} style={{ flexGrow: f.ms }} />)}</div>

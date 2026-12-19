@@ -32,7 +32,7 @@ const H = {
   bite: { en: "Rest your lower lip under your upper teeth", ar: "ضع باطن الشفة السفلى تحت الأسنان العليا" },
 };
 
-export const UNITS: { id: string; title: L; desc: L; color: string; lip: string; glyph: string }[] = [
+const ALL_UNITS: { id: string; title: L; desc: L; color: string; lip: string; glyph: string }[] = [
   { id: "shapes", title: { en: "Mouth shapes", ar: "أشكال الفم" }, desc: { en: "Train your lips with the camera", ar: "درّب شفتيك بالكاميرا" }, color: "#ff4fa0", lip: "#a3175a", glyph: "و" },
   { id: "madd", title: { en: "Madd: stretching", ar: "المدّ" }, desc: { en: "Hold vowels for the right number of counts", ar: "مدّ الحروف بعدد الحركات الصحيح" }, color: "#ff8a3d", lip: "#a84a0c", glyph: "آ" },
   { id: "nasal", title: { en: "Ghunnah & Qalqalah", ar: "الغنّة والقلقلة" }, desc: { en: "Nasal hum and the echo bounce", ar: "صوت الأنف وارتداد الصوت" }, color: "#14b89a", lip: "#08685a", glyph: "نّ" },
@@ -40,7 +40,7 @@ export const UNITS: { id: string; title: L; desc: L; color: string; lip: string;
   { id: "ishmam", title: { en: "Boss: Ishmam", ar: "التحدي: الإشمام" }, desc: { en: "The silent lip rounding in Surah Yusuf", ar: "ضمّ الشفتين بلا صوت في سورة يوسف" }, color: "#f5a524", lip: "#9a5a00", glyph: "۫" },
 ];
 
-export const LEVELS: Level[] = [
+const ALL_LEVELS: Level[] = [
   { id: "open", unit: "shapes", kind: "mirror", shape: "open", letter: "ا", icon: "ا", holdMs: 1500,
     title: { en: "Alif: open", ar: "الألف: الفتح" },
     how: { en: "Say a long \"aa\" (آ). Your jaw drops open and your lips stay relaxed.", ar: "انطق «آ» ممدودة. ينفتح الفك وتبقى الشفتان مرتخيتين." },
@@ -83,3 +83,8 @@ export const LEVELS: Level[] = [
 ];
 
 export const level = (id: string) => LEVELS.find((l) => l.id === id);
+
+// Ghunnah and qalqalah are hidden until their detectors are accurate enough.
+const HIDDEN = new Set(["nasal"]);
+export const UNITS = ALL_UNITS.filter((u) => !HIDDEN.has(u.id));
+export const LEVELS: Level[] = ALL_LEVELS.filter((l) => !HIDDEN.has(l.unit));

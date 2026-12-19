@@ -135,7 +135,6 @@ export default function Fatiha() {
     const lipW = idx.filter((i) => i in lipsRef.current);
     if (lipW.length) { const good = lipW.filter((i) => lipsRef.current[i]).length; checks.push({ ok: good === lipW.length, warn: good < lipW.length, label: ar ? "الشفتان في م/ب" : "Lips on م / ب", detail: good === lipW.length ? (ar ? `أطبقت الشفتين في كل الكلمات (${good}/${lipW.length}) ✓` : `Lips closed fully in every word (${good}/${lipW.length}) ✓`) : (ar ? `لم تُطبق الشفتين في: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join("، ")}` : `Lips didn't fully close in: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join(" · ")}`) }); }
     const minDur = syllables(idx.map((i) => WORDS[i].plain).join(" ")) * 0.16;
-    if (m.durSec < minDur) checks.push({ ok: false, warn: true, label: ar ? "السرعة" : "Pace", detail: ar ? "سريع جدًا، تمهّل وأعطِ كل حرف حقه." : "Too fast. Slow down and give each letter its due." });
     if (m.longestPauseMs > 900 && a !== 6) checks.push({ ok: false, warn: true, label: ar ? "وقفة في الوسط" : "Pause mid-ayah", detail: ar ? "حاول قراءة الآية بنفَس واحد." : "Try the ayah in one breath." });
     if (joined) checks.push({ ok: false, warn: true, tip: true, label: ar ? "الوقف على رأس الآية" : "Stop at the ayah end", detail: ar ? "وصلتَ هذه الآية بما بعدها. السنّة الوقوف على رأس كل آية." : "You joined this ayah to the next. The Sunnah is to stop at the end of every ayah." });
     const wordScore = (v.filter((x) => x === "ok").length + 0.5 * unclear.length) / idx.length;
@@ -242,6 +241,26 @@ export default function Fatiha() {
       if (prevAyah >= 0 && WORDS[np].a > prevAyah) for (let a = prevAyah; a < WORDS[np].a; a++) commit(a);
     };
 
+    // Chrome's live (interim) guesses autocomplete Al-Fatiha ahead of the reciter, so they may only move the
+    // highlight one word at a time, and never into the next ayah. Crossing an ayah needs a final result, a real
+    // pause after the last word, or voice clearly continuing past the last word.
+    const gate = (np: number, final: boolean) => {
+      if (np <= p) return np;
+      const curA = p >= 0 ? WORDS[p].a : 0;
+      const lastOfCur = IDX[curA][IDX[curA].length - 1];
+      if (!final) np = Math.min(np, p + 1);
+      if (WORDS[np].a > curA) {
+        const nowT = performance.now();
+        const atEnd = p >= lastOfCur;
+        const paused = lastPauseT > lastMove;
+        const carriedOn = voicedSince > wordMs(p) + 1500;
+        if (!atEnd && !final) return Math.min(np, lastOfCur);
+        if (atEnd && !final && !paused && !carriedOn) return p;
+        if (nowT - lastMove < 250) return p;
+        np = Math.min(np, IDX[WORDS[np].a][0] + (final ? 1 : 0));
+      }
+      return np;
+    };
     const rec = new SR();
     rec.lang = "ar-SA"; rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
     rec.onresult = (e) => {
@@ -249,7 +268,7 @@ export default function Fatiha() {
         const r = e.results[i];
         heardRes[resBase + i] = r[0].transcript;
         if (r.isFinal) for (let k = 1; k < r.length; k++) heardWords(r[k].transcript).forEach((w) => alts.add(w));
-        move(follower.hear(r[0].transcript, r.isFinal));
+        move(gate(follower.hear(r[0].transcript, r.isFinal), r.isFinal));
       }
     };
     rec.onend = () => { resBase = heardRes.length; if (active) try { rec.start(); } catch {} };
@@ -267,9 +286,9 @@ export default function Fatiha() {
       // Smooth follow: between recogniser updates, walk ahead by the reciter's voiced time
       // (at most two words, never past the end of the ayah being recited)
       if (loud) {
-        let e = p, budget = voicedSince - 200;
-        const curA = p >= 0 ? (WORDS[p].last ? WORDS[p].a + 1 : WORDS[p].a) : 0;
-        while (e < p + 2 && e + 1 < WORDS.length && WORDS[e + 1].a === curA && !WORDS[e + 1].last && budget >= wordMs(e + 1)) { budget -= wordMs(e + 1); e++; }
+        let e = p, budget = voicedSince - 350;
+        const curA = p >= 0 ? WORDS[p].a : 0;
+        while (e < p + 1 && e + 1 < WORDS.length && WORDS[e + 1].a === curA && !WORDS[e + 1].last && budget >= wordMs(e + 1)) { budget -= wordMs(e + 1); e++; }
         if (e > shown) { shown = e; setPos(e); }
       }
       if (loud && !lostWarned && voicedSince > 7000 && p + 1 < WORDS.length) {
@@ -401,10 +420,10 @@ export default function Fatiha() {
     <div className="pt-2 pb-40">
       <Link href="/" className="text-sm font-bold text-lilac hover:text-sun">← {ar ? "العودة" : "Back"}</Link>
       <section className="hero mt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2" style={{ ["--h" as string]: "#f5a524", ["--lip" as string]: "#9a5a00" }}>
-        <h1 className="text-xl font-extrabold">{ar ? "معلّم الفاتحة المباشر" : "Live Al-Fatiha teacher"} <span className="ms-1 rounded-full bg-white/25 px-2 py-0.5 align-middle text-xs">{ar ? "مباشر · AI" : "LIVE · AI"}</span></h1>
+        <h1 className="text-xl font-semibold">{ar ? "معلّم الفاتحة المباشر" : "Live Al-Fatiha teacher"} <span className="ms-1 rounded-full bg-[#FBF8F1]/20 px-2 py-0.5 align-middle text-xs text-[#FBF8F1]">{ar ? "مباشر · AI" : "LIVE · AI"}</span></h1>
         <ol className="flex flex-wrap gap-1.5 text-xs font-bold">
           {(ar ? ["اضغط ابدأ واقرأ", "يتابعك كلمة بكلمة ويعدّ المد", "يصحّح كل آية عند الوقف", "قارن مع العفاسي"] : ["Press Start & recite", "Follows you word by word, counts madd", "Corrects each ayah when you stop", "Compare with Alafasy"]).map((t, i) => (
-            <li key={t} className="flex items-center gap-1.5 rounded-full bg-white/15 py-0.5 pe-2.5 ps-0.5"><span className="grid h-5 w-5 place-items-center rounded-full bg-white text-xs font-extrabold text-[#9a5a00]">{i + 1}</span>{t}</li>
+            <li key={t} className="flex items-center gap-1.5 rounded-full bg-[#FBF8F1]/15 py-0.5 pe-2.5 ps-0.5 text-[#FBF8F1]"><span className="grid h-5 w-5 place-items-center rounded-full bg-[#FBF8F1] text-xs font-bold text-[#1E4636]">{i + 1}</span>{t}</li>
           ))}
         </ol>
       </section>
@@ -413,9 +432,9 @@ export default function Fatiha() {
         : !srOk && <p className="glass mt-5 p-4 text-center font-bold text-sun">{ar ? "المتابعة المباشرة تحتاج متصفح Chrome." : "Live follow-along needs Google Chrome."}</p>}
 
       {/* Mushaf */}
-      <section className="relative mt-2 rounded-[2rem] border-[6px] border-double border-sun/70 bg-[#1b0a52]/90 px-4 py-3 shadow-[0_10px_0_#0b022a,inset_0_0_60px_#7c3aed40] sm:px-8">
-        {["top-2 start-2", "top-2 end-2", "bottom-2 start-2", "bottom-2 end-2"].map((c) => <Icon key={c} name="sparkle" className={`absolute ${c} h-6 w-6 text-sun/80`} />)}
-        <div className="mx-auto mb-1 max-w-xs rounded-full border-2 border-sun/60 bg-gradient-to-r from-sun/10 via-sun/25 to-sun/10 text-center"><span className="quran text-2xl text-sun">سُورَةُ ٱلْفَاتِحَةِ</span></div>
+      <section className="relative mt-2 rounded-[2rem] border-[5px] border-double border-[#B89B5E] bg-[#FFFFFF] px-4 py-3 sm:px-8">
+        {["top-2 start-2", "top-2 end-2", "bottom-2 start-2", "bottom-2 end-2"].map((c) => <Icon key={c} name="sparkle" className={`absolute ${c} h-5 w-5 text-[#D9C9A2]`} />)}
+        <div className="mx-auto mb-1 max-w-xs rounded-full border border-[#D9C9A2] text-center"><span className="quran text-2xl text-[#7A6332]">سُورَةُ ٱلْفَاتِحَةِ</span></div>
         <div className="quran text-center text-[clamp(1.5rem,3.7vh,2.4rem)] leading-[2.35]" dir="rtl">
           {AYAT.map((ws, a) => {
             const r = results[a];
@@ -426,8 +445,9 @@ export default function Fatiha() {
                     <button key={w.key} onClick={() => (r ? setSheet({ a }) : new Audio(audioUrl(`1:${a + 1}`)).play().catch(() => {}))} title={r ? (ar ? "تفاصيل الآية" : "Ayah details") : (ar ? "استمع للعفاسي" : "Listen (Alafasy)")}
                       className={`mx-1 inline-grid h-11 w-11 place-items-center rounded-full border-2 align-middle text-xl transition ${r ? (r.score >= 80 ? "border-mint bg-mint/25 text-mint" : r.score >= 55 ? "border-sun bg-sun/25 text-sun" : "border-pink bg-pink/25 text-pink") : "border-sun/60 text-sun"}`}>{w.plain}</button>
                   );
-                  const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && i === pos + 1, passed = live && i <= pos, mk = marks[i];
-                  const cls = mk ? `${KIND_STYLE[mk.kind]} cursor-pointer hover:brightness-125` : cur ? "bg-sun/25 shadow-[0_0_0_2px_#ffc83d] bob" : s === "ok" ? "drop-shadow-[0_0_8px_#3ee0a180]" : passed ? "" : live ? "opacity-45" : "";
+                  const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && (pos < 0 ? i === 0 : i === pos), passed = live && i < pos, mk = marks[i];
+                  const inAyah = live && a === (pos < 0 ? 0 : WORDS[pos].a);
+                  const cls = mk ? `${KIND_STYLE[mk.kind]} cursor-pointer hover:brightness-125` : cur ? "bg-[#E3ECE5] shadow-[0_0_0_2px_#1E4636]" : s === "ok" ? "" : passed ? "" : inAyah ? "bg-[#F3EEE2]" : live ? "opacity-45" : "";
                   const focus = line?.w === i || sheet?.w === i;
                   return <span key={w.key} onClick={mk ? () => setSheet({ w: i }) : undefined} className={`relative inline-block rounded-xl px-1 transition duration-300 ${cls} ${focus ? "ring-2 ring-white" : ""}`}>{w.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>)}</span>;
                 }).reduce<React.ReactNode[]>((acc, el, k) => (k ? [...acc, " ", el] : [el]), [])}{" "}
@@ -444,11 +464,11 @@ export default function Fatiha() {
       {/* Per-ayah corrections */}
       {!live && reached.length > 0 && (
         <div className="mt-6 grid gap-3 sm:grid-cols-2">
-          <div ref={reviewRef} className="hero scroll-mt-24 p-5 sm:col-span-2" style={{ ["--h" as string]: "#7c3aed", ["--lip" as string]: "#3b1a8f" }}>
+          <div ref={reviewRef} className="hero scroll-mt-24 p-5 sm:col-span-2" style={{ ["--h" as string]: "#1E4636", ["--lip" as string]: "#3b1a8f" }}>
             <div className="flex flex-wrap items-center gap-4">
-              <div className="flex gap-1">{[1, 2, 3].map((k) => <Icon key={k} name="star" className={`h-10 w-10 ${celebrate && k <= celebrate.stars ? "pop text-sun drop-shadow-[0_3px_0_#b8860b]" : "text-white/25"}`} />)}</div>
+              <div className="flex gap-1">{[1, 2, 3].map((k) => <Icon key={k} name="star" className={`h-10 w-10 ${celebrate && k <= celebrate.stars ? "pop text-sun drop-" : "text-white/25"}`} />)}</div>
               <div className="flex-1">
-                <h2 className="text-2xl font-extrabold">{ar ? "مراجعتك" : "Your review"}{refining ? <span className="bob ms-2 rounded-full bg-white/20 px-2 py-0.5 align-middle text-xs">{ar ? "🔬 جارٍ التدقيق…" : "🔬 Refining…"}</span> : reached.some((r) => r.refined) && <span className="ms-2 rounded-full bg-mint px-2 py-0.5 align-middle text-xs text-night" title={ar ? "أُعيد قياس كل آية من تسجيلك الكامل" : "Every ayah re-measured from your full recording"}>{ar ? "🔬 مُدقّق" : "🔬 Refined"}</span>}</h2>
+                <h2 className="text-2xl font-semibold">{ar ? "مراجعتك" : "Your review"}{refining ? <span className="bob ms-2 rounded-full bg-white/20 px-2 py-0.5 align-middle text-xs">{ar ? "🔬 جارٍ التدقيق…" : "🔬 Refining…"}</span> : reached.some((r) => r.refined) && <span className="ms-2 rounded-full bg-mint px-2 py-0.5 align-middle text-xs text-night" title={ar ? "أُعيد قياس كل آية من تسجيلك الكامل" : "Every ayah re-measured from your full recording"}>{ar ? "🔬 مُدقّق" : "🔬 Refined"}</span>}</h2>
                 <p className="text-sm font-bold text-white/80">{celebrate ? `${ar ? "النتيجة" : "Score"} ${celebrate.score}% · ${reached.length}/7 ${ar ? "آيات" : "ayat"} · +${celebrate.stars * 10 + 5} XP` : ""}</p>
               </div>
               <button onClick={start} className="btn btn-sun"><Icon name="mic" className="h-5 w-5" />{ar ? "اقرأ مرة أخرى" : "Recite again"}</button>
@@ -457,10 +477,10 @@ export default function Fatiha() {
           </div>
           {reached.sort((x, y) => x.a - y.a).map((r) => (
             <div key={r.a} className="glass pop p-4">
-              <div className="flex items-center justify-between"><span className="font-extrabold">{ar ? `الآية ${r.a + 1}` : `Ayah ${r.a + 1}`}</span>
-                <span className={`rounded-full px-3 py-0.5 text-sm font-extrabold ${r.score >= 80 ? "bg-mint text-night" : r.score >= 55 ? "bg-sun text-night" : "bg-pink text-white"}`}>{r.score}%</span></div>
+              <div className="flex items-center justify-between"><span className="font-semibold">{ar ? `الآية ${r.a + 1}` : `Ayah ${r.a + 1}`}</span>
+                <span className={`rounded-full px-3 py-0.5 text-sm font-semibold ${r.score >= 80 ? "bg-mint text-night" : r.score >= 55 ? "bg-sun text-night" : "bg-pink text-[#FBF8F1]"}`}>{r.score}%</span></div>
               <ul className="mt-2 grid gap-1.5">{r.checks.map((c) => (
-                <li key={c.label} className="flex gap-2 text-sm"><span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md ${c.ok ? "bg-mint text-night" : c.warn ? "bg-sun text-night" : "bg-pink text-white"}`}><Icon name={c.ok ? "check" : "x"} className="h-3.5 w-3.5" /></span><span><b>{c.label}:</b> {c.detail}</span></li>
+                <li key={c.label} className="flex gap-2 text-sm"><span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md ${c.ok ? "bg-mint text-night" : c.warn ? "bg-sun text-night" : "bg-pink text-[#FBF8F1]"}`}><Icon name={c.ok ? "check" : "x"} className="h-3.5 w-3.5" /></span><span><b>{c.label}:</b> {c.detail}</span></li>
               ))}</ul>
               <CompareAyah a={r.a} words={AYAT[r.a].filter((w) => !w.end)} user={takes[r.a] ?? null} />
             </div>
@@ -469,7 +489,7 @@ export default function Fatiha() {
       )}
       {coach && (
         <div className="hero mt-6 p-5">
-          <h2 className="flex items-center gap-2 font-extrabold"><img src="/logo.png" alt="" className="h-8 w-8 rounded-lg" />{ar ? "تقرير المعلّم" : "Teacher's report"}{coach.ai && <span className="rounded-full bg-white/20 px-2 text-xs">AI · Nebius</span>}</h2>
+          <h2 className="flex items-center gap-2 font-semibold"><img src="/logo.png" alt="" className="h-8 w-8 rounded-lg" />{ar ? "تقرير المعلّم" : "Teacher's report"}{coach.ai && <span className="rounded-full bg-white/20 px-2 text-xs">AI · Nebius</span>}</h2>
           <p className="mt-2">{coach.text}</p>
         </div>
       )}
@@ -479,14 +499,14 @@ export default function Fatiha() {
         <div className="fixed inset-x-0 bottom-16 z-30 px-4 md:bottom-4">
           {line && (
             <button onClick={() => line.w !== undefined ? setSheet({ w: line.w }) : line.a !== undefined ? setSheet({ a: line.a }) : setLine(null)} key={line.text}
-              className={`pop mx-auto mb-2 flex w-full max-w-3xl items-center gap-3 rounded-2xl p-3 text-start font-bold shadow-[0_5px_0_rgba(0,0,0,.3)] ${line.ok ? "bg-mint text-night" : "bg-white text-night"}`}>
-              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${line.ok ? "bg-night text-mint" : "bg-pink text-white"}`}><Icon name={line.ok ? "check" : "x"} className="h-4 w-4" /></span>
-              <span className="flex-1">{line.text}</span>{line.w !== undefined && <span className="text-sm text-[#7c3aed]">{ar ? "التفاصيل ←" : "Details →"}</span>}
+              className={`pop mx-auto mb-2 flex w-full max-w-3xl items-center gap-3 rounded-2xl p-3 text-start font-bold ${line.ok ? "bg-mint text-night" : "bg-white text-night"}`}>
+              <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${line.ok ? "bg-night text-mint" : "bg-pink text-[#FBF8F1]"}`}><Icon name={line.ok ? "check" : "x"} className="h-4 w-4" /></span>
+              <span className="flex-1">{line.text}</span>{line.w !== undefined && <span className="text-sm text-[#1E4636]">{ar ? "التفاصيل ←" : "Details →"}</span>}
             </button>
           )}
           <div className="glass mx-auto flex max-w-3xl items-center gap-4 bg-[#1b0a52]/95 p-3 sm:p-4">
             {live ? (
-              <button onClick={() => eng.current?.stop()} aria-label="Stop" className="relative grid h-16 w-16 shrink-0 place-items-center rounded-full bg-pink shadow-[0_5px_0_#b81d66]">
+              <button onClick={() => eng.current?.stop()} aria-label="Stop" className="relative grid h-16 w-16 shrink-0 place-items-center rounded-full bg-pink">
                 <span className="absolute inset-0 animate-ping rounded-full bg-pink/40" /><span className="relative h-6 w-6 rounded-md bg-white" />
               </button>
             ) : (
@@ -499,11 +519,11 @@ export default function Fatiha() {
             </div>
             <video ref={vidRef} playsInline muted className="hidden" />
             {camOn && <canvas ref={camRef} className="hidden h-20 w-28 shrink-0 rounded-2xl border-2 border-mint object-cover sm:block" />}
-            {!live && <button onClick={() => setCamOn((x) => !x)} className={`hidden shrink-0 rounded-2xl px-3 py-2 text-xs font-extrabold sm:block ${camOn ? "bg-mint text-night" : "bg-white/10 text-lilac"}`}><Icon name="camera" className="mx-auto h-5 w-5" />{ar ? "راقب شفتيّ" : "Watch lips"}{camOn ? " ✓" : ""}</button>}
+            {!live && <button onClick={() => setCamOn((x) => !x)} className={`hidden shrink-0 rounded-2xl px-3 py-2 text-xs font-semibold sm:block ${camOn ? "bg-mint text-night" : "bg-white/10 text-lilac"}`}><Icon name="camera" className="mx-auto h-5 w-5" />{ar ? "راقب شفتيّ" : "Watch lips"}{camOn ? " ✓" : ""}</button>}
             <div className="relative grid h-20 w-20 shrink-0 place-items-center" title={ar ? "عدّاد المد" : "Madd counter"}>
               <svg viewBox="0 0 80 80" className="absolute inset-0 -rotate-90"><circle cx="40" cy="40" r="34" fill="none" stroke="#ffffff20" strokeWidth="8" />
-                <circle cx="40" cy="40" r="34" fill="none" stroke={holdTarget && hold >= Math.min(...holdTarget) - 0.5 ? "#3ee0a1" : "#ffc83d"} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${Math.min(1, hold / tgt) * 213} 213`} /></svg>
-              <div className="text-center leading-none"><div className="text-2xl font-extrabold">{hold ? hold.toFixed(1) : "0"}</div><div className="text-[10px] font-bold text-lilac">{holdTarget ? `/${holdTarget.join("·")}` : ar ? "حركات" : "counts"}</div></div>
+                <circle cx="40" cy="40" r="34" fill="none" stroke={holdTarget && hold >= Math.min(...holdTarget) - 0.5 ? "#2E7D57" : "#B8902F"} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${Math.min(1, hold / tgt) * 213} 213`} /></svg>
+              <div className="text-center leading-none"><div className="text-2xl font-semibold">{hold ? hold.toFixed(1) : "0"}</div><div className="text-[10px] font-bold text-lilac">{holdTarget ? `/${holdTarget.join("·")}` : ar ? "حركات" : "counts"}</div></div>
             </div>
           </div>
         </div>
@@ -515,8 +535,8 @@ export default function Fatiha() {
           <div className="fixed inset-0 z-50 flex items-end bg-night/60" onClick={() => setSheet(null)}>
             <div onClick={(e) => e.stopPropagation()} className={`pop mx-auto w-full max-w-2xl rounded-t-[2rem] p-5 pb-8 text-night ${mk ? (mk.kind === "unclear" ? "bg-[#fff4d6]" : mk.kind === "madd" ? "bg-[#ffe6d5]" : "bg-[#ffe1ee]") : "bg-white"}`}>
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-2 text-lg font-extrabold">
-                  <span className={`grid h-8 w-8 place-items-center rounded-full ${mk ? "bg-pink text-white" : "bg-night text-sun"}`}><Icon name={mk ? "x" : "book"} className="h-4 w-4" /></span>
+                <span className="flex items-center gap-2 text-lg font-semibold">
+                  <span className={`grid h-8 w-8 place-items-center rounded-full ${mk ? "bg-pink text-[#FBF8F1]" : "bg-night text-sun"}`}><Icon name={mk ? "x" : "book"} className="h-4 w-4" /></span>
                   {mk ? KIND[mk.kind][0].toUpperCase() + KIND[mk.kind].slice(1) : ar ? `الآية ${a + 1}` : `Ayah ${a + 1}`}
                 </span>
                 <span className="text-sm font-bold text-night/60">{ar ? `الآية ${a + 1}` : `Ayah ${a + 1}`}{r ? ` · ${r.score}%` : ""}</span>
@@ -529,7 +549,7 @@ export default function Fatiha() {
               )}
               {!w && r && (
                 <ul className="mt-3 grid gap-2">{r.checks.map((c) => (
-                  <li key={c.label} className="flex gap-2"><span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md ${c.ok ? "bg-mint" : c.warn ? "bg-sun" : "bg-pink text-white"}`}><Icon name={c.ok ? "check" : "x"} className="h-4 w-4" /></span><span><b>{c.label}:</b> {c.detail}</span></li>
+                  <li key={c.label} className="flex gap-2"><span className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-md ${c.ok ? "bg-mint" : c.warn ? "bg-sun" : "bg-pink text-[#FBF8F1]"}`}><Icon name={c.ok ? "check" : "x"} className="h-4 w-4" /></span><span><b>{c.label}:</b> {c.detail}</span></li>
                 ))}</ul>
               )}
               <div className="mt-4 flex flex-wrap gap-2">
