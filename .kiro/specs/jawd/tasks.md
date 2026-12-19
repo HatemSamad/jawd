@@ -15,9 +15,9 @@
 - [x] 6. Recite levels: audio analysis (madd, ghunnah, qalqalah, waqf) + speech recognition diff
 - [x] 7. `/api/feedback` with Nebius Token Factory + rule-based fallback
 - [x] 8. Path home page, XP, streak, stars; EN/AR toggle
-- [ ] 9. Deploy to Vercel, README with sponsor usage, demo video
+- [-] 9. Deploy to Vercel, README with sponsor usage, demo video
 
-- [ ] 10. Redesign the Makharij map (`src/components/MakharijMap.tsx`), built with Kiro
+- [x] 10. Redesign the Makharij map (`src/components/MakharijMap.tsx`), built with Kiro
   - Remove the pointer-move 3D tilt completely. Nothing moves on hover except a subtle highlight of the hovered dot.
   - Layout: the diagram is big and spread out (full width on mobile, ~60% on desktop), the info panel beside it (below on mobile).
   - Night-galaxy theme: the page background is dark purple (#14053f). Use white/lilac (#c9b8ff) outlines, the area colours from `AREAS`, gold (#ffc83d) for the selected point. Cards: `glass` class. Buttons: `btn btn-sun` / `btn btn-glass`.

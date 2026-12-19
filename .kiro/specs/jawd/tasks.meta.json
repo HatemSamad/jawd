@@ -12,6 +12,25 @@
         "chatSessionId": "sess_91bc05a1-53ba-4f0f-8b4e-7aab5772cbb9",
         "timestamp": 1797651705374
       }
+    ],
+    "10. Redesign the Makharij map (`src/components/MakharijMap.tsx`), built with Kiro": [
+      {
+        "executionId": "8ecb5655-1967-42b4-b2ea-f904d28ac504",
+        "chatSessionId": "sess_4fa0ef99-4370-43ad-be35-c1f8c4bfc722",
+        "timestamp": 1797654789269
+      },
+      {
+        "executionId": "8ecb5655-1967-42b4-b2ea-f904d28ac504",
+        "chatSessionId": "sess_4fa0ef99-4370-43ad-be35-c1f8c4bfc722",
+        "timestamp": 1797654979767
+      }
+    ],
+    "9. Deploy to Vercel, README with sponsor usage, demo video": [
+      {
+        "executionId": "c999fe5e-06bb-49c0-bc57-527c42181bf9",
+        "chatSessionId": "sess_237b9705-d405-438b-acaf-85ea5ef8ead9",
+        "timestamp": 1797654996682
+      }
     ]
   }
 }
