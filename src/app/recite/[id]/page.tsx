@@ -1,10 +1,11 @@
 "use client";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { audioUrl, ayah, level, LEVELS, UNITS, type ReciteLevel } from "@/data/lessons";
 import { analyse, recordUtterance, score, speech, wordDiff, type Metrics } from "@/lib/audio";
 import { useLang } from "@/lib/i18n";
+import { alreadyGranted } from "@/lib/perm";
 import { award } from "@/lib/progress";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import Celebration from "@/components/Celebration";
@@ -20,6 +21,7 @@ export default function RecitePage() {
   const ar = lang === "ar";
   const [perm, setPerm] = useState<PermState>("ask");
   const [ready, setReady] = useState(false);
+  useEffect(() => { alreadyGranted(["microphone"]).then((g) => g && setReady(true)); }, []);
   const [tempo, setTempo] = useState<Tempo>("medium");
   const [phase, setPhase] = useState<"idle" | "rec" | "busy" | "done">("idle");
   const [lv, setLv] = useState<number[]>([]);

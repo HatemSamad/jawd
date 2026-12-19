@@ -24,7 +24,7 @@ export async function openMic() {
     for (let i = 2; i < fd.length; i++) { const m = Math.pow(10, fd[i] / 20); num += m * i * hz; den += m; }
     return { rms: Math.sqrt(s / td.length), zcr: z / td.length, centroid: den ? num / den : 0 };
   };
-  return { sample, close: () => { stream.getTracks().forEach((t) => t.stop()); ctx.close(); } };
+  return { sample, stream, close: () => { stream.getTracks().forEach((t) => t.stop()); ctx.close(); } };
 }
 
 export type Metrics = {

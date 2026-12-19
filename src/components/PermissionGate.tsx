@@ -4,7 +4,7 @@ import { useLang } from "@/lib/i18n";
 import { Icon } from "@/components/Icons";
 
 export type PermState = "ask" | "waiting" | "denied";
-export default function PermissionGate({ kind, state, onAllow }: { kind: "camera" | "mic" | "both"; state: PermState; onAllow: () => void }) {
+export default function PermissionGate({ kind, state, onAllow, compact }: { kind: "camera" | "mic" | "both"; state: PermState; onAllow: () => void; compact?: boolean }) {
   const { lang } = useLang();
   const ar = lang === "ar";
   const cam = kind !== "mic";
@@ -17,6 +17,19 @@ export default function PermissionGate({ kind, state, onAllow }: { kind: "camera
     wait: ar ? "اضغط «سماح» في النافذة بالأعلى" : "Tap \"Allow\" in the pop-up up here",
     denied: ar ? "الوصول مرفوض. اضغط على أيقونة القفل بجانب عنوان الموقع، واسمح بالوصول، ثم أعد المحاولة." : "Access was blocked. Click the lock icon next to the site address, allow access, then try again.",
   };
+  const arrow = state === "waiting" && (
+    <div className="bob fixed start-4 top-20 z-50 flex items-center gap-2 rounded-2xl bg-white px-4 py-2 font-extrabold text-violet shadow-[0_5px_0_#c9b8ff]">
+      <span className="text-2xl">{ar ? "↗" : "↖"}</span>{T.wait}
+    </div>
+  );
+  if (compact) return (
+    <div className="flex flex-wrap items-center gap-3 p-3">
+      {arrow}
+      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-grape"><Icon name={cam ? "camera" : "mic"} className="h-6 w-6" /></span>
+      <div className="min-w-0 flex-1"><div className="font-extrabold">{T.title}</div><div className="text-sm text-lilac">{state === "denied" ? T.denied : T.b[0]}</div></div>
+      <button onClick={onAllow} disabled={state === "waiting"} className="btn btn-sun">{T.btn}</button>
+    </div>
+  );
   return (
     <div className="relative flex flex-col items-center px-5 py-6 text-center">
       {state === "waiting" && (

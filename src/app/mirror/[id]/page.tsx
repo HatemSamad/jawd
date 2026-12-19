@@ -6,6 +6,7 @@ import { audioUrl, ayah, level, LEVELS, UNITS, type MirrorLevel, type Feature } 
 import { drawMouth, failing, features, loadFaceLandmarker, resetMouthBox, type Baseline, type Features } from "@/lib/face";
 import { openMic } from "@/lib/audio";
 import { useLang } from "@/lib/i18n";
+import { alreadyGranted } from "@/lib/perm";
 import { award } from "@/lib/progress";
 import Mouth from "@/components/Mouth";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
@@ -37,6 +38,11 @@ export default function MirrorPage() {
   const streams = useRef<{ stop: () => void } | null>(null);
 
   useEffect(() => () => streams.current?.stop(), []);
+  useEffect(() => {
+    if (!l || l.kind !== "mirror") return;
+    alreadyGranted(l.silent || l.hiss ? ["camera", "microphone"] : ["camera"]).then((g) => { if (g) allow(); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
   if (!l || l.kind !== "mirror") return <p className="pt-10">Not found</p>;
   const u = UNITS.find((x) => x.id === l.unit)!;
   const next = LEVELS[LEVELS.findIndex((x) => x.id === l.id) + 1];

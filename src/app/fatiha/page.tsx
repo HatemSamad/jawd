@@ -8,9 +8,12 @@ import { audioUrl } from "@/data/lessons";
 import { analyse, openMic, FRAME_MS, type Frame, type Metrics } from "@/lib/audio";
 import { Follower } from "@/lib/recitation-follow";
 import { useLang } from "@/lib/i18n";
+import { alreadyGranted } from "@/lib/perm";
 import { award } from "@/lib/progress";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
 import Celebration from "@/components/Celebration";
+import CompareAyah, { type UserTake } from "@/components/CompareAyah";
+import { drawMouth, features, loadFaceLandmarker, resetMouthBox } from "@/lib/face";
 import { Icon } from "@/components/Icons";
 
 const UNIT = 0.42; // seconds per harakah (count) at a calm murattal pace
@@ -37,6 +40,7 @@ export default function Fatiha() {
   const ar = lang === "ar";
   const [perm, setPerm] = useState<PermState>("ask");
   const [ready, setReady] = useState(false);
+  useEffect(() => { alreadyGranted(["microphone"]).then((g) => g && setReady(true)); }, []);
   const [srOk, setSrOk] = useState(true);
   const [live, setLive] = useState(false);
   const [states, setStates] = useState<WState[]>(() => WORDS.map(() => "pending"));
@@ -48,6 +52,12 @@ export default function Fatiha() {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [coach, setCoach] = useState<{ text: string; ai: boolean } | null>(null);
   const [celebrate, setCelebrate] = useState<{ stars: number; score: number } | null>(null);
+  const [takes, setTakes] = useState<Record<number, UserTake>>({});
+  const [camOn, setCamOn] = useState(false);
+  const [lips, setLips] = useState<Record<number, boolean>>({});
+  const camRef = useRef<HTMLCanvasElement>(null);
+  const vidRef = useRef<HTMLVideoElement>(null);
+  const lipsRef = useRef<Record<number, boolean>>({});
   const eng = useRef<{ stop: () => void } | null>(null);
   useEffect(() => () => eng.current?.stop(), []);
 
@@ -75,6 +85,8 @@ export default function Fatiha() {
     const sp = SPECIAL[a];
     if (sp?.kind === "lazim") { const v = m.innerCounts; checks.push({ ok: v >= 5, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)", detail: v >= 5 ? `${v.toFixed(1)} ✓` : (ar ? `${v.toFixed(1)} فقط في ٱلضَّآلِّينَ. يجب ست حركات.` : `Only ${v.toFixed(1)} counts in ٱلضَّآلِّينَ. It must be 6.`) }); }
     if (sp?.kind === "tabii") { const v = m.firstCounts; const ok = v >= 1.3 && v <= 3.2; checks.push({ ok, warn: !ok, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: ok ? `≈ ${v.toFixed(1)} ✓` : v > 3.2 ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "قصير في مَٰلِكِ." : "Too short in مَٰلِكِ.") }); }
+    const lipW = idx.filter((i) => i in lipsRef.current);
+    if (lipW.length) { const good = lipW.filter((i) => lipsRef.current[i]).length; checks.push({ ok: good === lipW.length, warn: good < lipW.length, label: ar ? "الشفتان في م/ب" : "Lips on م / ب", detail: good === lipW.length ? (ar ? `أطبقت الشفتين في كل الكلمات (${good}/${lipW.length}) ✓` : `Lips closed fully in every word (${good}/${lipW.length}) ✓`) : (ar ? `لم تُطبق الشفتين في: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join("، ")}` : `Lips didn't fully close in: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join(" · ")}`) }); }
     const minDur = syllables(idx.map((i) => WORDS[i].plain).join(" ")) * 0.16;
     if (m.durSec < minDur) checks.push({ ok: false, warn: true, label: ar ? "السرعة" : "Pace", detail: ar ? "سريع جدًا، تمهّل وأعطِ كل حرف حقه." : "Too fast. Slow down and give each letter its due." });
     if (m.longestPauseMs > 900 && a !== 6) checks.push({ ok: false, warn: true, label: ar ? "وقفة في الوسط" : "Pause mid-ayah", detail: ar ? "حاول قراءة الآية بنفَس واحد." : "Try the ayah in one breath." });
@@ -89,7 +101,32 @@ export default function Fatiha() {
     const SR = W.SpeechRecognition ?? W.webkitSpeechRecognition;
     if (!SR) { setSrOk(false); return; }
     setStates(WORDS.map(() => "pending")); setPos(-1); setResults({}); setCoach(null); setCelebrate(null); setToasts([]);
+    setTakes({}); setLips({}); lipsRef.current = {};
     const mic = await openMic();
+    // record the take so it can be compared with Sheikh Mishary Alafasy afterwards
+    const chunks: Blob[] = [];
+    let recorder: MediaRecorder | null = null;
+    try { recorder = new MediaRecorder(mic.stream); recorder.ondataavailable = (e) => chunks.push(e.data); recorder.start(); } catch {}
+    const tRec0 = performance.now();
+    const wordT: number[] = WORDS.map(() => NaN);
+    const range: [number, number][] = AYAT.map(() => [Infinity, 0]);
+    let segStart = 0;
+    // optional camera: watch the lips close on م / ب while reciting
+    const closed: number[] = [], seen: number[] = [];
+    let camStop = () => {};
+    if (camOn) {
+      try {
+        const cam = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: 640, height: 480 } });
+        const fl = await loadFaceLandmarker();
+        const v = vidRef.current!, c = camRef.current!; v.srcObject = cam; await v.play(); c.width = 320; c.height = 240; resetMouthBox();
+        const ctx = c.getContext("2d")!; let on = true, raf = 0;
+        const loop = () => { if (!on) return; const now = performance.now(); const r = fl.detectForVideo(v, now); const lm = r.faceLandmarks?.[0]; const sh = r.faceBlendshapes?.[0]?.categories;
+          let ok = false; if (lm && sh) { const f = features(lm, sh); seen.push(now); if (f.lipGap < 0.04 && f.jawOpen < 0.2) { closed.push(now); ok = true; } }
+          drawMouth(ctx, v, lm, ok); raf = requestAnimationFrame(loop); };
+        raf = requestAnimationFrame(loop);
+        camStop = () => { on = false; cancelAnimationFrame(raf); cam.getTracks().forEach((t) => t.stop()); };
+      } catch { setCamOn(false); }
+    }
     const follower = new Follower(WORDS.map((w) => w.plain), { rewind: true, hint: 0, ayahStarts: STARTS });
     let st: WState[] = WORDS.map(() => "pending"), p = -1, active = true, lastMove = performance.now();
     const ayahFrames: Frame[][] = AYAT.map(() => []);
@@ -114,7 +151,22 @@ export default function Fatiha() {
       const skippedNow = np > p + 1 ? WORDS.slice(p + 1, np).map((w) => w.plain) : [];
       if (skippedNow.length && skippedNow.length <= 4) toast(false, ar ? `فاتتك: ${skippedNow.join(" ")}` : `You skipped: ${skippedNow.join(" ")}`);
       const prevAyah = p >= 0 ? WORDS[p].a : -1;
-      st = next; p = np; lastMove = performance.now(); setStates(next); setPos(np);
+      const nowT = performance.now();
+      if (np > p) {
+        wordT[np] = (nowT - tRec0) / 1000 - 0.6;
+        const prevT = lastMove;
+        if (camOn && /[مب]/.test(WORDS[np].plain)) {
+          const w = np;
+          setTimeout(() => {
+            const lo = prevT - 900, hi = nowT + 400;
+            if (seen.filter((t) => t >= lo && t <= hi).length < 6) return;
+            const good = closed.some((t) => t >= lo && t <= hi);
+            lipsRef.current[w] = good; setLips({ ...lipsRef.current });
+            if (!good) toast(false, ar ? `«${WORDS[w].plain}»: أطبق شفتيك تمامًا على م/ب` : `«${WORDS[w].plain}»: close your lips fully on م / ب`);
+          }, 450);
+        }
+      }
+      st = next; p = np; lastMove = nowT; setStates(next); setPos(np);
       if (prevAyah >= 0 && WORDS[np].a > prevAyah) for (let a = prevAyah; a < WORDS[np].a; a++) commit(a);
     };
 
@@ -131,7 +183,7 @@ export default function Fatiha() {
       const thr = Math.max((noise / Math.max(nN, 1)) * 2.5, 0.01);
       const loud = f.rms > thr;
       setLevel((l) => [...l.slice(-39), f.rms]);
-      if (loud) { seg.push(f); quiet = 0; voicedRun += FRAME_MS; }
+      if (loud) { if (!seg.length) segStart = (performance.now() - tRec0) / 1000; seg.push(f); quiet = 0; voicedRun += FRAME_MS; }
       else if (seg.length) { quiet += FRAME_MS; seg.push(f); }
       // live madd counter: length of the current steady vowel
       ema = ema ? ema * 0.8 + f.rms * 0.2 : f.rms;
@@ -155,6 +207,7 @@ export default function Fatiha() {
           const a = WORDS[p].a;
           if (ayahFrames[a].length) ayahFrames[a].push(...Array(20).fill({ rms: 0, zcr: 0, centroid: 0 }));
           ayahFrames[a].push(...seg.slice(0, seg.length - Math.floor(quiet / FRAME_MS) + 3));
+          range[a] = [Math.min(range[a][0], segStart - 0.15), Math.max(range[a][1], (performance.now() - tRec0) / 1000 - quiet / 1000 + 0.35)];
           if (WORDS[p].last) commit(a);
         }
         seg = []; quiet = 0; voicedRun = 0;
@@ -172,7 +225,17 @@ export default function Fatiha() {
 
     function finish() {
       if (!active) return;
-      active = false; clearInterval(iv); mic.close(); try { rec.stop(); } catch {}
+      active = false; clearInterval(iv); camStop();
+      if (recorder && recorder.state !== "inactive") {
+        recorder.onstop = () => {
+          const url = URL.createObjectURL(new Blob(chunks, { type: recorder!.mimeType || "audio/webm" }));
+          const t: Record<number, UserTake> = {};
+          AYAT.forEach((_, a) => { if (range[a][1] > 0) t[a] = { url, start: Math.max(0, range[a][0]), end: range[a][1], times: WORDS.map((w, i) => (w.a === a ? wordT[i] : NaN)).filter((_, i) => WORDS[i].a === a).map((x) => (Number.isFinite(x) ? Math.max(range[a][0], x) : NaN)) }; });
+          setTakes(t);
+        };
+        recorder.stop();
+      }
+      mic.close(); try { rec.stop(); } catch {}
       setLive(false); summarize(done);
     }
     eng.current = { stop: () => { if (!active) return; const last = p >= 0 ? WORDS[p].a : -1; if (last >= 0) commit(last); finish(); } };
@@ -202,23 +265,22 @@ export default function Fatiha() {
   return (
     <div className="pt-5 pb-40">
       <Link href="/" className="text-sm font-bold text-lilac hover:text-sun">← {ar ? "العودة" : "Back"}</Link>
-      <section className="hero mt-3 p-6" style={{ ["--h" as string]: "#f5a524", ["--lip" as string]: "#9a5a00" }}>
-        <span className="rounded-full bg-white/25 px-3 py-0.5 text-xs font-extrabold">{ar ? "مباشر · ذكاء اصطناعي" : "LIVE · AI"}</span>
-        <h1 className="mt-1 text-3xl font-extrabold sm:text-4xl">{ar ? "معلّم الفاتحة المباشر" : "Live Al-Fatiha teacher"}</h1>
-        <ol className="mt-3 grid gap-2 font-bold sm:grid-cols-3">
-          {(ar ? ["اضغط «ابدأ» واقرأ الفاتحة كالمعتاد", "جود يتابعك كلمة بكلمة ويعدّ مدودك مباشرة", "عند كل وقف يصحّح الآية فورًا"] : ["Press Start and recite normally", "Jawd follows you word by word and counts your madd live", "At each stop it corrects that ayah instantly"]).map((s, i) => (
-            <li key={s} className="flex items-center gap-2 rounded-2xl bg-white/15 p-3"><span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white text-lg font-extrabold text-[#9a5a00]">{i + 1}</span>{s}</li>
+      <section className="hero mt-2 flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3" style={{ ["--h" as string]: "#f5a524", ["--lip" as string]: "#9a5a00" }}>
+        <h1 className="text-2xl font-extrabold">{ar ? "معلّم الفاتحة المباشر" : "Live Al-Fatiha teacher"} <span className="ms-1 rounded-full bg-white/25 px-2 py-0.5 align-middle text-xs">{ar ? "مباشر · AI" : "LIVE · AI"}</span></h1>
+        <ol className="flex flex-wrap gap-2 text-sm font-bold">
+          {(ar ? ["اضغط ابدأ واقرأ", "يتابعك كلمة بكلمة ويعدّ المد", "يصحّح كل آية عند الوقف", "قارن مع العفاسي"] : ["Press Start & recite", "Follows you word by word, counts madd", "Corrects each ayah when you stop", "Compare with Alafasy"]).map((t, i) => (
+            <li key={t} className="flex items-center gap-1.5 rounded-full bg-white/15 py-1 pe-3 ps-1"><span className="grid h-6 w-6 place-items-center rounded-full bg-white text-xs font-extrabold text-[#9a5a00]">{i + 1}</span>{t}</li>
           ))}
         </ol>
       </section>
 
-      {!ready ? <div className="glass mt-5"><PermissionGate kind="mic" state={perm} onAllow={allow} /></div>
+      {!ready ? <div className="glass mt-3"><PermissionGate compact kind="mic" state={perm} onAllow={allow} /></div>
         : !srOk && <p className="glass mt-5 p-4 text-center font-bold text-sun">{ar ? "المتابعة المباشرة تحتاج متصفح Chrome." : "Live follow-along needs Google Chrome."}</p>}
 
       {/* Mushaf */}
-      <section className="relative mt-5 rounded-[2rem] border-[6px] border-double border-sun/70 bg-[#1b0a52]/90 p-5 shadow-[0_10px_0_#0b022a,inset_0_0_60px_#7c3aed40] sm:p-8">
+      <section className="relative mt-3 rounded-[2rem] border-[6px] border-double border-sun/70 bg-[#1b0a52]/90 p-5 shadow-[0_10px_0_#0b022a,inset_0_0_60px_#7c3aed40] sm:p-8">
         {["top-2 start-2", "top-2 end-2", "bottom-2 start-2", "bottom-2 end-2"].map((c) => <Icon key={c} name="sparkle" className={`absolute ${c} h-6 w-6 text-sun/80`} />)}
-        <div className="mx-auto mb-5 max-w-sm rounded-full border-2 border-sun/60 bg-gradient-to-r from-sun/10 via-sun/25 to-sun/10 py-1 text-center"><span className="quran text-3xl text-sun">سُورَةُ ٱلْفَاتِحَةِ</span></div>
+        <div className="mx-auto mb-3 max-w-sm rounded-full border-2 border-sun/60 bg-gradient-to-r from-sun/10 via-sun/25 to-sun/10 py-1 text-center"><span className="quran text-3xl text-sun">سُورَةُ ٱلْفَاتِحَةِ</span></div>
         <div className="quran text-center text-[1.9rem] leading-[2.7] sm:text-[2.4rem]" dir="rtl">
           {AYAT.map((ws, a) => {
             const r = results[a];
@@ -231,7 +293,7 @@ export default function Fatiha() {
                   );
                   const i = WORDS.findIndex((x) => x.key === w.key), s = states[i], cur = live && i === pos + 1;
                   const cls = cur ? "bg-sun/25 shadow-[0_0_0_2px_#ffc83d] bob" : s === "ok" ? "drop-shadow-[0_0_8px_#3ee0a180]" : s === "skipped" ? "bg-pink/25 underline decoration-pink decoration-wavy decoration-2 underline-offset-[14px]" : s === "unclear" ? "bg-sun/20 underline decoration-sun decoration-dotted decoration-2 underline-offset-[14px]" : live ? "opacity-55" : "";
-                  return <span key={w.key} className={`inline-block rounded-xl px-1 transition duration-300 ${cls}`}>{w.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>)}</span>;
+                  return <span key={w.key} className={`relative inline-block rounded-xl px-1 transition duration-300 ${cls} ${lips[i] === false ? "ring-2 ring-pink" : ""}`}>{lips[i] !== undefined && <span className={`absolute -top-1 start-0 h-3 w-3 rounded-full ${lips[i] ? "bg-mint" : "bg-pink"}`} title={ar ? "الشفتان" : "Lips"} />}{w.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>)}</span>;
                 }).reduce<React.ReactNode[]>((acc, el, k) => (k ? [...acc, " ", el] : [el]), [])}{" "}
               </span>
             );
@@ -263,6 +325,7 @@ export default function Fatiha() {
               <ul className="mt-2 grid gap-1.5">{r.checks.map((c) => (
                 <li key={c.label} className="flex gap-2 text-sm"><span className={`mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md ${c.ok ? "bg-mint text-night" : c.warn ? "bg-sun text-night" : "bg-pink text-white"}`}><Icon name={c.ok ? "check" : "x"} className="h-3.5 w-3.5" /></span><span><b>{c.label}:</b> {c.detail}</span></li>
               ))}</ul>
+              <CompareAyah a={r.a} words={AYAT[r.a].filter((w) => !w.end)} user={takes[r.a] ?? null} />
             </div>
           ))}
         </div>
@@ -290,6 +353,9 @@ export default function Fatiha() {
               <div className="quran truncate text-3xl leading-tight text-white">{live && next ? next.segs.map((x, k) => <span key={k} className={x.c}>{x.t}</span>) : "بِسۡمِ ٱللَّهِ"}</div>
               <div className="mt-1 flex h-6 items-center gap-[2px]" aria-hidden>{Array.from({ length: 40 }).map((_, k) => { const v = level[k - (40 - level.length)] ?? 0; return <span key={k} className="w-1 rounded-full bg-sun" style={{ height: `${Math.max(2, Math.min(24, v * 500))}px`, opacity: live ? 1 : 0.3 }} />; })}</div>
             </div>
+            <video ref={vidRef} playsInline muted className="hidden" />
+            {camOn && <canvas ref={camRef} className="hidden h-20 w-28 shrink-0 rounded-2xl border-2 border-mint object-cover sm:block" />}
+            {!live && <button onClick={() => setCamOn((x) => !x)} className={`hidden shrink-0 rounded-2xl px-3 py-2 text-xs font-extrabold sm:block ${camOn ? "bg-mint text-night" : "bg-white/10 text-lilac"}`}><Icon name="camera" className="mx-auto h-5 w-5" />{ar ? "راقب شفتيّ" : "Watch lips"}{camOn ? " ✓" : ""}</button>}
             <div className="relative grid h-20 w-20 shrink-0 place-items-center" title={ar ? "عدّاد المد" : "Madd counter"}>
               <svg viewBox="0 0 80 80" className="absolute inset-0 -rotate-90"><circle cx="40" cy="40" r="34" fill="none" stroke="#ffffff20" strokeWidth="8" />
                 <circle cx="40" cy="40" r="34" fill="none" stroke={holdTarget && hold >= Math.min(...holdTarget) - 0.5 ? "#3ee0a1" : "#ffc83d"} strokeWidth="8" strokeLinecap="round" strokeDasharray={`${Math.min(1, hold / tgt) * 213} 213`} /></svg>
