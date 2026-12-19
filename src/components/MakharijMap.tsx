@@ -7,14 +7,26 @@ import { useLang } from "@/lib/i18n";
 type VB = [number, number, number, number];
 
 const AREA_KEYS: Area[] = ["jawf", "halq", "lisan", "shafatan", "khayshum"];
-const ALL: VB = [0, 0, 400, 400];
-const ZOOM: Record<Area, VB> = {
-  shafatan: [20, 170, 110, 110],
-  lisan: [50, 150, 230, 130],
-  halq: [220, 220, 120, 140],
-  jawf: [100, 170, 160, 130],
-  khayshum: [80, 90, 160, 110],
+const ALL: VB = [-92, -4, 564, 423];
+// Where each makhraj's letter label sits: front points in a column on the left (by height),
+// back points on the right, so the letters never crowd the lips and teeth.
+const LBL: Record<number, [number, number]> = {
+  17: [-40, 40], 11: [-40, 92], 12: [-40, 136], 9: [-40, 180], 10: [-40, 224], 14: [-40, 268], 16: [-40, 312], 15: [-40, 356], 13: [10, 398],
+  7: [420, 70], 6: [420, 118], 5: [420, 166], 8: [420, 214], 1: [420, 262], 4: [420, 310], 3: [420, 356], 2: [420, 400],
 };
+const pillW = (letters: string) => 26 + letters.replace(/[\s\u064B-\u065F]+/g, "").length * 22;
+/** A 4:3 view that frames the given makharij, their labels included. */
+function frame(ids: number[]): VB {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const id of ids) {
+    const m = MAKHARIJ.find((q) => q.id === id)!; const [lx, ly] = LBL[id]; const w = pillW(m.letters) / 2;
+    x0 = Math.min(x0, m.x, lx - w); x1 = Math.max(x1, m.x, lx + w); y0 = Math.min(y0, m.y, ly - 22); y1 = Math.max(y1, m.y, ly + 22);
+  }
+  let w = x1 - x0 + 40, h = y1 - y0 + 40;
+  if (w / h > 4 / 3) h = (w * 3) / 4; else w = (h * 4) / 3;
+  w = Math.max(w, 240); h = Math.max(h, 180);
+  return [(x0 + x1) / 2 - w / 2, (y0 + y1) / 2 - h / 2, w, h];
+}
 const LILAC = "#c9b8ff";
 const GOLD = "#ffc83d";
 const DURATION = 400;
@@ -41,9 +53,9 @@ export default function MakharijMap() {
 
   const selected = MAKHARIJ.find((m) => m.id === selectedId) ?? null;
   const target: VB = selected
-    ? [selected.x - 60, selected.y - 60, 120, 120]
+    ? frame([selected.id])
     : area
-      ? ZOOM[area]
+      ? frame(MAKHARIJ.filter((m) => m.area === area).map((m) => m.id))
       : ALL;
   const tKey = target.join(",");
 
@@ -105,42 +117,19 @@ export default function MakharijMap() {
     }
   }
 
-  const k = vb[2] / 400; // current zoom scale, keeps dots a sensible size
-  const r = 12 * (0.35 + 0.65 * k);
-  const sw = 3 * (0.35 + 0.65 * k);
+  const k = vb[2] / 564; // current zoom scale
+  const r = 5 * (0.4 + 0.6 * k);
+  const sw = 3 * (0.4 + 0.6 * k);
   const listed = area ? MAKHARIJ.filter((m) => m.area === area) : [];
   const tiles = selected ? selected.letters.split(/\s+/).filter(Boolean) : [];
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <div className="flex min-w-0 flex-col gap-4">
-        <div className="flex flex-wrap gap-2" role="group" aria-label={t("makharij")}>
-          <button
-            type="button"
-            aria-pressed={area === null}
-            onClick={() => chooseArea(null)}
-            className={`btn ${area === null ? "btn-sun" : "btn-glass"} min-h-[44px] px-4 text-sm`}
-          >
-            {LABELS.all[lang]}
-          </button>
-          {AREA_KEYS.map((a) => (
-            <button
-              key={a}
-              type="button"
-              aria-pressed={area === a}
-              onClick={() => chooseArea(area === a ? null : a)}
-              className={`btn ${area === a ? "btn-sun" : "btn-glass"} min-h-[44px] gap-2 px-4 text-sm`}
-            >
-              <span className="h-3 w-3 rounded-full" style={{ background: AREAS[a].color, border: `1.5px solid ${LILAC}` }} />
-              {AREAS[a].name[lang]}
-            </button>
-          ))}
-        </div>
-
-        <div className="glass p-2 md:p-4" dir="ltr">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+      <div className="flex min-w-0 flex-col gap-3">
+        <div className="glass p-2" dir="ltr">
           <svg
             viewBox={vb.map((v) => v.toFixed(2)).join(" ")}
-            className="mx-auto block aspect-square w-full"
+            className="mx-auto block aspect-[4/3] max-h-[calc(100dvh-185px)] w-full"
             role="group"
             aria-label={t("makharijTitle")}
           >
@@ -199,36 +188,27 @@ export default function MakharijMap() {
                   className="cursor-pointer outline-none"
                   opacity={dim ? 0.2 : 1}
                 >
-                  <circle cx={m.x} cy={m.y} r={r * 1.7} fill="transparent" />
-                  {isSel && (
-                    <>
-                      <circle cx={m.x} cy={m.y} r={r * 2.2} fill="url(#mk-glow)" opacity="0.6" />
-                      <circle cx={m.x} cy={m.y} r={r * 1.5} fill="none" stroke={GOLD} strokeWidth={sw}>
-                        <animate attributeName="r" values={`${r * 1.3};${r * 2.3};${r * 1.3}`} dur="1.4s" repeatCount="indefinite" />
-                        <animate attributeName="opacity" values="1;0.15;1" dur="1.4s" repeatCount="indefinite" />
-                      </circle>
-                    </>
-                  )}
-                  <circle
-                    cx={m.x}
-                    cy={m.y}
-                    r={isSel ? r * 1.1 : isHover ? r * 1.12 : r}
-                    fill={isSel ? GOLD : color}
-                    stroke={isSel || isHover ? "#fff" : LILAC}
-                    strokeWidth={sw * (isHover ? 0.9 : 0.6)}
-                  />
-                  <text
-                    x={m.x}
-                    y={m.y}
-                    textAnchor="middle"
-                    dominantBaseline="central"
-                    fontSize={r * 1.05}
-                    fontWeight="700"
-                    fill={isSel ? "#3a1400" : "#fff"}
-                    style={{ pointerEvents: "none", userSelect: "none" }}
-                  >
-                    {m.id}
-                  </text>
+                  {(() => {
+                    const [lx, ly] = LBL[m.id], w = pillW(m.letters), h = 38;
+                    const ex = lx > m.x ? lx - w / 2 : lx + w / 2; // the label edge nearest the point
+                    const on = isSel || isHover;
+                    return (
+                      <>
+                        <path d={`M${m.x} ${m.y} L${ex} ${ly}`} stroke={on ? GOLD : color} strokeWidth={sw * 0.7} strokeDasharray={on ? undefined : "4 4"} fill="none" opacity={on ? 1 : 0.8} />
+                        {isSel && (
+                          <circle cx={m.x} cy={m.y} r={r * 2} fill="none" stroke={GOLD} strokeWidth={sw * 0.6}>
+                            <animate attributeName="r" values={`${r * 1.4};${r * 3.2};${r * 1.4}`} dur="1.4s" repeatCount="indefinite" />
+                            <animate attributeName="opacity" values="1;0.15;1" dur="1.4s" repeatCount="indefinite" />
+                          </circle>
+                        )}
+                        <circle cx={m.x} cy={m.y} r={on ? r * 1.4 : r} fill={on ? GOLD : color} stroke="#fff" strokeWidth={sw * 0.5} />
+                        <rect x={lx - w / 2 - 6} y={ly - h / 2 - 6} width={w + 12} height={h + 12} fill="transparent" />
+                        <rect x={lx - w / 2} y={ly - h / 2} width={w} height={h} rx={h / 2} fill={on ? GOLD : color} stroke={on ? "#fff" : LILAC} strokeWidth={on ? 2.5 : 1.2} />
+                        <text x={lx} y={ly + 3} textAnchor="middle" dominantBaseline="central" fontSize="26" fill={on ? "#3a1400" : "#fff"} direction="rtl"
+                          style={{ fontFamily: "var(--font-quran)", pointerEvents: "none", userSelect: "none" }}>{m.letters}</text>
+                      </>
+                    );
+                  })()}
                 </g>
               );
             })}
@@ -236,10 +216,30 @@ export default function MakharijMap() {
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-col gap-4">
-        <button type="button" onClick={resetView} className="btn btn-glass min-h-[44px] self-start px-4 text-sm">
-          {LABELS.reset[lang]}
-        </button>
+      <div className="flex min-w-0 flex-col gap-3 lg:max-h-[calc(100dvh-190px)] lg:overflow-y-auto">
+        <div className="glass grid grid-cols-2 gap-2 p-3" role="group" aria-label={t("makharij")}>
+          <button
+            type="button"
+            aria-pressed={area === null}
+            onClick={() => chooseArea(null)}
+            className={`btn ${area === null ? "btn-sun" : "btn-glass"} min-h-9 justify-start px-3 py-1 text-xs`}
+          >
+            {LABELS.all[lang]}
+          </button>
+          {AREA_KEYS.map((a) => (
+            <button
+              key={a}
+              type="button"
+              aria-pressed={area === a}
+              onClick={() => chooseArea(area === a ? null : a)}
+              className={`btn ${area === a ? "btn-sun" : "btn-glass"} min-h-9 justify-start gap-2 px-3 py-1 text-xs`}
+            >
+              <span className="h-3 w-3 rounded-full" style={{ background: AREAS[a].color, border: `1.5px solid ${LILAC}` }} />
+              {AREAS[a].name[lang]}
+            </button>
+          ))}
+          {(area || selectedId) && <button type="button" onClick={resetView} className="btn btn-glass min-h-9 px-3 py-1 text-xs">↺ {LABELS.reset[lang]}</button>}
+        </div>
 
         <div className="glass p-4" aria-live="polite">
           {selected ? (
@@ -256,7 +256,7 @@ export default function MakharijMap() {
                       type="button"
                       aria-pressed={on}
                       onClick={() => setLetter(on ? null : l)}
-                      className="flex h-24 min-w-24 items-center justify-center rounded-2xl border px-3 text-7xl leading-none transition-colors"
+                      className="flex h-20 min-w-20 items-center justify-center rounded-2xl border px-3 text-6xl leading-none transition-colors"
                       style={{
                         fontFamily: "var(--font-quran)",
                         color: on ? "#3a1400" : "#fff",
@@ -270,7 +270,7 @@ export default function MakharijMap() {
                 })}
               </div>
               <h2 className="mt-4 text-xl font-bold text-white">
-                {selected.id}. {selected.name[lang]}
+                {selected.name[lang]}
               </h2>
               <p className="mt-2 text-white/85">{selected.desc[lang]}</p>
               {selected.practice && (
@@ -285,7 +285,7 @@ export default function MakharijMap() {
         </div>
 
         {area && (
-          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+          <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
             {listed.map((m) => {
               const on = m.id === selectedId;
               return (
@@ -298,11 +298,9 @@ export default function MakharijMap() {
                     style={on ? { borderColor: GOLD } : undefined}
                   >
                     <span
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white"
-                      style={{ background: on ? GOLD : AREAS[m.area].color, color: on ? "#3a1400" : "#fff" }}
-                    >
-                      {m.id}
-                    </span>
+                      className="h-3 w-3 shrink-0 rounded-full"
+                      style={{ background: on ? GOLD : AREAS[m.area].color }}
+                    />
                     <span className="min-w-0 flex-1 text-sm font-semibold text-white">{m.name[lang]}</span>
                     <span className="text-2xl text-white" style={{ fontFamily: "var(--font-quran)" }} dir="rtl">
                       {m.letters}
