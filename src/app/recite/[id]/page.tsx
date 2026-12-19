@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { audioUrl, ayah, level, LEVELS, UNITS, type ReciteLevel } from "@/data/lessons";
 import { analyse, recordUtterance, score, speech, wordDiff, type Metrics } from "@/lib/audio";
 import { useLang } from "@/lib/i18n";
+import { maddCounts, saveUnit, savedUnit } from "@/lib/madd";
 import { alreadyGranted } from "@/lib/perm";
 import { award } from "@/lib/progress";
 import PermissionGate, { type PermState } from "@/components/PermissionGate";
@@ -55,6 +56,14 @@ export default function RecitePage() {
     setPhase("busy");
     const heard = sr ? await sr.stop() : "";
     const metrics = analyse(frames, noise, unit);
+    if (l!.rule === "madd") {
+      // count in the learner's own harakah (pace of their short syllables, blended with what Jawd learned before)
+      const text = l!.ayat.map(ayah).join(" ");
+      const md = maddCounts(frames, noise, Math.max(1, (text.match(/[\u064B-\u0650]/g) ?? []).length), 2, [], savedUnit() ?? unit);
+      metrics.sustainCounts = l!.id === "madd-tabii" ? md.firstCounts : l!.id === "madd-lazim" ? md.lateCounts : md.endCounts;
+      metrics.sustainSec = metrics.sustainCounts * md.unit;
+      saveUnit(md.unit);
+    }
     const s = score(l!, metrics);
     const diff = sr && heard ? wordDiff(l!.ayat.map(ayah).join(" "), heard) : null;
     setM(metrics); setStars(s); setMissed(diff ? diff.missed : null);

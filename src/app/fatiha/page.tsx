@@ -7,7 +7,7 @@ import { AYAT, LEGEND, SPECIAL, type Word } from "@/data/fatiha";
 import { audioUrl } from "@/data/lessons";
 import { analyse, openMic, FRAME_MS, type Frame, type Metrics } from "@/lib/audio";
 import { Follower } from "@/lib/recitation-follow";
-import { maddCounts } from "@/lib/madd";
+import { maddCounts, saveUnit, savedUnit } from "@/lib/madd";
 import { alignAyah, heardWords, keysFor, verdicts, type Verdict } from "@/lib/fatiha-judge";
 import { useLang } from "@/lib/i18n";
 import { alreadyGranted } from "@/lib/perm";
@@ -108,7 +108,7 @@ export default function Fatiha() {
     // madd lengths in the reciter's own counts (see lib/madd.ts)
     const shortSyl = IDX[a].reduce((x, i) => x + syllables(WORDS[i].plain), 0);
     const md = maddCounts(frames, noise, shortSyl, IDX[a].filter((i) => WORDS[i].madd).length, units);
-    m.endCounts = md.endCounts; m.innerCounts = md.innerCounts; m.firstCounts = md.firstCounts;
+    m.endCounts = md.endCounts; m.innerCounts = SPECIAL[a]?.kind === "lazim" ? md.lateCounts : md.innerCounts; m.firstCounts = md.firstCounts;
     const idx = IDX[a];
     const syl = idx.map((i) => syllables(WORDS[i].plain)), total = syl.reduce((x, y) => x + y, 0);
     const v = verdicts(EXP[a], sim, alts, m.voicedSec, total * secPerSyl, (run) => run.reduce((x, k) => x + syl[k], 0) / total);
@@ -179,13 +179,13 @@ export default function Fatiha() {
     // everything the recogniser heard (one entry per result, interim ones overwritten), for the ayah judge
     const heardRes: string[] = []; const alts = new Set<string>(); let resBase = 0, cursor = 0;
     const pace: number[] = []; let secPerSyl = 0.2;
-    const units: number[] = []; let unit = UNIT; // the reciter's own harakah length, learned per ayah
+    const units: number[] = savedUnit() ? [savedUnit()!] : []; let unit = savedUnit() ?? UNIT; // the reciter's own harakah length, learned per ayah
     let voicedSince = 0, lostWarned = false, lastPauseT = performance.now(), pending: { a: number; at: number } | null = null;
     const joinedAyah = new Set<number>();
     const wordMs = (i: number) => syllables(WORDS[i].plain) * secPerSyl * 1000 + (WORDS[i].madd && !WORDS[i].last ? (Math.min(...WORDS[i].madd!) - 1) * unit * 1000 : 0);
     const ayahFrames: Frame[][] = AYAT.map(() => []);
     const done: Record<number, Result> = {};
-    let noise = 0, nN = 0, seg: Frame[] = [], quiet = 0, voicedRun = 0, holdMs = 0, miss = 0, ema = 0;
+    let noise = 0, nN = 0, seg: Frame[] = [], quiet = 0, voicedRun = 0, holdMs = 0, miss = 0, ema = 0, lastPitch = 0, cHold = 0;
     const t0 = performance.now();
 
     const commit = (a: number) => {
@@ -275,10 +275,15 @@ export default function Fatiha() {
       else if (seg.length) { quiet += FRAME_MS; seg.push(f); if (quiet === 400) lastPauseT = now; }
       // live madd counter: length of the current steady vowel
       ema = ema ? ema * 0.8 + f.rms * 0.2 : f.rms;
-      const steady = loud && Math.abs(f.rms - ema) / ema < 0.35 && f.zcr < 0.16;
+      // a held vowel: same pitch frame to frame, not much louder/quieter, and not the darker nasal hum after it
+      const pv = f.pitch ?? 0;
+      const pitchHeld = pv > 0 && lastPitch > 0 && Math.abs(pv - lastPitch) / pv < 0.08;
+      if (pitchHeld && holdMs < 200) cHold = cHold ? cHold * 0.7 + f.centroid * 0.3 : f.centroid;
+      const steady = loud && f.zcr < 0.16 && Math.abs(f.rms - ema) / ema < 0.5 && (pv ? pitchHeld && (!cHold || f.centroid > cHold * 0.7) : Math.abs(f.rms - ema) / ema < 0.35);
+      lastPitch = pv;
       if (steady) { holdMs += FRAME_MS; miss = 0; } else if (++miss > 3) {
         if (holdMs / 1000 / unit >= 1.2) judgeHold(holdMs / 1000 / unit);
-        holdMs = 0;
+        holdMs = 0; cHold = 0;
       }
       const counts = holdMs / 1000 / unit;
       setHold(counts >= 0.8 ? counts : 0);
@@ -315,7 +320,7 @@ export default function Fatiha() {
 
     function finish() {
       if (!active) return;
-      active = false; clearInterval(iv); camStop();
+      active = false; clearInterval(iv); camStop(); saveUnit(unit);
       if (recorder && recorder.state !== "inactive") {
         recorder.onstop = () => {
           const url = URL.createObjectURL(new Blob(chunks, { type: recorder!.mimeType || "audio/webm" }));

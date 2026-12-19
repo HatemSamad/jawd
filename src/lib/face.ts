@@ -42,7 +42,8 @@ export function features(lm: NormalizedLandmark[], shapes: { categoryName: strin
     // Rounding = the blendshape score OR the mouth getting narrower than at rest (corners 61–291 move inward),
     // whichever is stronger: the geometry still works when the blendshape model under-reads a pout.
     pucker: base ? Math.max(Math.max(0, rawPucker - base.pucker * 0.8), base.width ? Math.max(0, 1 - d(lm[61], lm[291]) / eye / base.width) * 2.4 : 0) : rawPucker,
-    spread: base ? Math.max(0, rawSpread - base.spread * 0.8) : rawSpread,
+    // spreading = blendshapes OR the mouth getting wider than at rest
+    spread: base ? Math.max(Math.max(0, rawSpread - base.spread * 0.8), base.width ? Math.max(0, d(lm[61], lm[291]) / eye / base.width - 1) * 2.5 : 0) : rawSpread,
     lipGap: d(lm[13], lm[14]) / eye,
     rollLower: roll,
     tuck: Math.min(1, tuck),

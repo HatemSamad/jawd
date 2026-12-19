@@ -2,8 +2,39 @@
 // On-device recitation analysis: 20 ms frames of loudness (RMS), zero-crossing rate and spectral centroid.
 import type { ReciteLevel } from "@/data/lessons";
 
-export type Frame = { rms: number; zcr: number; centroid: number };
+// pitch: voice fundamental in Hz (0 = no clear pitch); flux: how much the spectrum changed since the last frame (0..1).
+// A held vowel keeps the same pitch and spectrum; consonants and transitions break both.
+export type Frame = { rms: number; zcr: number; centroid: number; pitch?: number; flux?: number };
 export const FRAME_MS = 20;
+
+/** Voice pitch by normalised autocorrelation (70–500 Hz) on a 2× decimated window. 0 when unvoiced. */
+export function pitchOf(td: Float32Array, sampleRate: number): number {
+  const n = td.length >> 1, x = new Float32Array(n);
+  for (let i = 0; i < n; i++) x[i] = (td[2 * i] + td[2 * i + 1]) / 2;
+  const sr = sampleRate / 2, minLag = Math.floor(sr / 500), maxLag = Math.min(n - 64, Math.ceil(sr / 70));
+  let e0 = 0; for (let i = 0; i < n; i++) e0 += x[i] * x[i];
+  if (e0 < 1e-6) return 0;
+  let best = 0, lagBest = 0;
+  const corr = new Float32Array(maxLag + 2);
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    let c = 0, e1 = 0, e2 = 0;
+    for (let i = 0; i + lag < n; i++) { c += x[i] * x[i + lag]; e1 += x[i] * x[i]; e2 += x[i + lag] * x[i + lag]; }
+    const r = c / Math.sqrt(e1 * e2 || 1); corr[lag] = r;
+    if (r > best) { best = r; lagBest = lag; }
+  }
+  if (best < 0.6) return 0;
+  // prefer the shortest lag that is nearly as strong (avoids octave errors)
+  for (let lag = minLag; lag < lagBest; lag++) if (corr[lag] > best * 0.92 && corr[lag] >= corr[lag - 1] && corr[lag] >= corr[lag + 1]) { lagBest = lag; break; }
+  return sr / lagBest;
+}
+
+/** Positive spectral change between two magnitude spectra (0–4 kHz), normalised to 0..1. */
+export function fluxOf(prev: Float32Array, cur: Float32Array, hz: number): number {
+  const top = Math.min(cur.length, Math.floor(4000 / hz));
+  let up = 0, tot = 0;
+  for (let i = 2; i < top; i++) { const d = cur[i] - prev[i]; if (d > 0) up += d; tot += cur[i]; }
+  return tot ? Math.min(1, up / tot) : 0;
+}
 
 export async function openMic() {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -14,6 +45,7 @@ export async function openMic() {
   src.connect(analyser);
   const td = new Float32Array(analyser.fftSize);
   const fd = new Float32Array(analyser.frequencyBinCount);
+  let mag = new Float32Array(analyser.frequencyBinCount), prevMag = new Float32Array(analyser.frequencyBinCount);
   const sample = (): Frame => {
     analyser.getFloatTimeDomainData(td);
     analyser.getFloatFrequencyData(fd);
@@ -21,8 +53,10 @@ export async function openMic() {
     for (let i = 0; i < td.length; i++) { s += td[i] * td[i]; if (i && (td[i] >= 0) !== (td[i - 1] >= 0)) z++; }
     let num = 0, den = 0;
     const hz = ctx.sampleRate / analyser.fftSize;
-    for (let i = 2; i < fd.length; i++) { const m = Math.pow(10, fd[i] / 20); num += m * i * hz; den += m; }
-    return { rms: Math.sqrt(s / td.length), zcr: z / td.length, centroid: den ? num / den : 0 };
+    [prevMag, mag] = [mag, prevMag];
+    for (let i = 2; i < fd.length; i++) { const m = Math.pow(10, fd[i] / 20); mag[i] = m; num += m * i * hz; den += m; }
+    const rms = Math.sqrt(s / td.length);
+    return { rms, zcr: z / td.length, centroid: den ? num / den : 0, pitch: rms > 0.004 ? pitchOf(td, ctx.sampleRate) : 0, flux: fluxOf(prevMag, mag, hz) };
   };
   return { sample, stream, close: () => { stream.getTracks().forEach((t) => t.stop()); ctx.close(); } };
 }

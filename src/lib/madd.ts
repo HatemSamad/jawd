@@ -21,7 +21,20 @@ export function vowelRuns(frames: Frame[], noise: number) {
   const voiced = frames.map((f) => f.rms > thr);
   const sm = (k: "rms" | "centroid") => frames.map((_, i) => avg(frames.slice(Math.max(0, i - 1), Math.min(n, i + 2)).map((f) => f[k])));
   const r = sm("rms"), c = sm("centroid");
-  const steady = frames.map((f, i) => i > 0 && voiced[i] && f.zcr < 0.17 && Math.abs(c[i] - c[i - 1]) / Math.max(c[i], 1) < 0.16 && Math.abs(r[i] - r[i - 1]) / Math.max(r[i], 1e-4) < 0.28);
+  // With pitch/flux (live mic): a held vowel keeps its pitch and its spectrum. Without them: tone + loudness only.
+  const hasPitch = frames.some((f) => (f.pitch ?? 0) > 0);
+  const fluxes = frames.filter((f, i) => voiced[i] && f.flux !== undefined).map((f) => f.flux!);
+  const fluxThr = Math.max(0.08, median(fluxes) * 0.85);
+  const pitchSteady = (i: number) => {
+    const a = frames[i].pitch ?? 0, b = frames[i - 1].pitch ?? 0;
+    return a > 0 && b > 0 && Math.abs(a - b) / a < 0.07;
+  };
+  const steady = frames.map((f, i) => {
+    if (i === 0 || !voiced[i] || f.zcr > 0.17) return false;
+    const toneOk = Math.abs(c[i] - c[i - 1]) / Math.max(c[i], 1) < 0.16 && Math.abs(r[i] - r[i - 1]) / Math.max(r[i], 1e-4) < 0.28;
+    if (!hasPitch) return toneOk;
+    return pitchSteady(i) && ((f.flux ?? 0) < fluxThr || toneOk);
+  });
   const runs: Run[] = [];
   for (let i = 0; i < n; i++) {
     if (!steady[i]) continue;
@@ -30,8 +43,9 @@ export function vowelRuns(frames: Frame[], noise: number) {
     let e = j - gap;
     // trim a nasal tail: tone drops well below the vowel's own tone
     const head = c.slice(i, i + Math.max(2, Math.floor((e - i) / 2)));
-    const vowelTone = median(head);
-    while (e > i + 2 && c[e] < vowelTone * 0.72) e--;
+    const vowelTone = median(head), vowelRms = median(r.slice(i, i + Math.max(2, Math.floor((e - i) / 2))));
+    // a nasal murmur (م / ن) is darker and quieter than the vowel before it
+    while (e > i + 2 && (c[e] < vowelTone * 0.72 || r[e] < vowelRms * 0.45)) e--;
     if (e - i + 1 >= 4) runs.push({ start: i, end: e, sec: ((e - i + 1) * FRAME_MS) / 1000 });
     i = j;
   }
@@ -44,22 +58,34 @@ export function vowelRuns(frames: Frame[], noise: number) {
  * `shortSyl` = short syllables in the ayah (harakat), `longVowels` = how many madd vowels it has
  * (they are excluded from the pace estimate), `prevUnits` = harakah lengths learned from earlier ayat.
  */
-export function maddCounts(frames: Frame[], noise: number, shortSyl: number, longVowels: number, prevUnits: number[]) {
+export function maddCounts(frames: Frame[], noise: number, shortSyl: number, longVowels: number, prevUnits: number[], prior?: number) {
   const { runs, voicedSec, first, last } = vowelRuns(frames, noise);
   const endRun = [...runs].reverse().find((x) => x.end >= last - 30 && x.sec >= 0.12) ?? null;
   const others = runs.filter((x) => x !== endRun);
   const inner = others.reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
+  const late = others.filter((x) => x.start >= first + (last - first) * 0.45).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
   const cut = first + Math.floor((last - first) * 0.4);
   const firstRun = runs.filter((x) => x.start <= cut).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
   // the reciter's harakah: voiced time outside the long vowels, per short syllable
   const longSec = (endRun?.sec ?? 0) + (longVowels > 1 && inner ? inner.sec : 0);
   const here = (voicedSec - longSec) / Math.max(3, shortSyl - longVowels);
-  const units = [...prevUnits, Math.min(0.55, Math.max(0.17, here))];
-  const unit = median(units);
+  const clamped = Math.min(0.55, Math.max(0.17, here));
+  // several ayat: their median; a single ayah: blend with what we learned before (or the chosen tempo)
+  const unit = prevUnits.length ? median([...prevUnits, clamped]) : prior ? (prior + clamped) / 2 : clamped;
   return {
     unit, here,
     endCounts: endRun ? endRun.sec / unit : 0,
     innerCounts: inner ? inner.sec / unit : 0,
+    /** longest held vowel in the second half of the ayah, before the stop (e.g. ٱلضَّآلِّينَ) */
+    lateCounts: late ? late.sec / unit : 0,
     firstCounts: firstRun ? firstRun.sec / unit : 0,
   };
 }
+
+/** The learner's harakah length is remembered across sessions, so every page starts from their own pace. */
+export const savedUnit = (): number | undefined => {
+  if (typeof localStorage === "undefined") return undefined;
+  const v = parseFloat(localStorage.getItem("jawd-unit") ?? "");
+  return v >= 0.17 && v <= 0.55 ? v : undefined;
+};
+export const saveUnit = (u: number) => { if (u >= 0.17 && u <= 0.55) try { localStorage.setItem("jawd-unit", u.toFixed(3)); } catch {} };
