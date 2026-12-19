@@ -12,13 +12,8 @@ export function loadFaceLandmarker() {
       const { FaceLandmarker, FilesetResolver } = await import("@mediapipe/tasks-vision");
       const files = await FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VER}/wasm`);
       const opts = (delegate: "GPU" | "CPU") => ({
-        baseOptions: {
-          modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-          delegate,
-        },
-        runningMode: "VIDEO" as const,
-        numFaces: 1,
-        outputFaceBlendshapes: true,
+        baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task", delegate },
+        runningMode: "VIDEO" as const, numFaces: 1, outputFaceBlendshapes: true,
       });
       try { return await FaceLandmarker.createFromOptions(files, opts("GPU")); }
       catch { return await FaceLandmarker.createFromOptions(files, opts("CPU")); }
@@ -27,19 +22,29 @@ export function loadFaceLandmarker() {
   return landmarker;
 }
 
-export type Features = Record<Feature, number>;
+export type Features = Record<Feature, number> & { thick: number };
+export type Baseline = { thick: number; pucker: number; spread: number };
 
 const d = (a: NormalizedLandmark, b: NormalizedLandmark) => Math.hypot(a.x - b.x, a.y - b.y);
 
-export function features(lm: NormalizedLandmark[], shapes: { categoryName: string; score: number }[]): Features {
+export function features(lm: NormalizedLandmark[], shapes: { categoryName: string; score: number }[], base?: Baseline | null): Features {
   const b = Object.fromEntries(shapes.map((s) => [s.categoryName, s.score]));
   const eye = d(lm[33], lm[263]) || 1;
+  // lower-lip visible thickness: inner lower lip (14) to outer lower lip (17). It shrinks when the lip is tucked under the teeth (ف).
+  const thick = d(lm[14], lm[17]) / eye;
+  const roll = b.mouthRollLower ?? 0;
+  const tuck = Math.max(roll * 1.4, base ? Math.max(0, 1 - thick / base.thick) * 1.3 : 0);
+  const rawPucker = Math.max(b.mouthPucker ?? 0, (b.mouthFunnel ?? 0) * 0.9);
+  const rawSpread = Math.max(((b.mouthSmileLeft ?? 0) + (b.mouthSmileRight ?? 0)) / 2, ((b.mouthStretchLeft ?? 0) + (b.mouthStretchRight ?? 0)) / 2);
   return {
     jawOpen: b.jawOpen ?? 0,
-    pucker: Math.max(b.mouthPucker ?? 0, (b.mouthFunnel ?? 0) * 0.9),
-    spread: Math.max(((b.mouthSmileLeft ?? 0) + (b.mouthSmileRight ?? 0)) / 2, ((b.mouthStretchLeft ?? 0) + (b.mouthStretchRight ?? 0)) / 2),
+    // relative to the learner's relaxed face, so a naturally pouty or smiley resting mouth doesn't pass by itself
+    pucker: base ? Math.max(0, rawPucker - base.pucker * 0.8) : rawPucker,
+    spread: base ? Math.max(0, rawSpread - base.spread * 0.8) : rawSpread,
     lipGap: d(lm[13], lm[14]) / eye,
-    rollLower: b.mouthRollLower ?? 0,
+    rollLower: roll,
+    tuck: Math.min(1, tuck),
+    thick,
   };
 }
 
@@ -49,20 +54,34 @@ export const failing = (f: Features, conds: Cond[]) =>
 const OUTER = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185];
 const INNER = [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191];
 
-export function drawLips(ctx: CanvasRenderingContext2D, lm: NormalizedLandmark[], ok: boolean) {
-  const { width: w, height: h } = ctx.canvas;
-  ctx.clearRect(0, 0, w, h);
-  ctx.lineWidth = Math.max(2, w / 220);
-  ctx.strokeStyle = ok ? "#2fd39a" : "#f0bb55";
-  ctx.fillStyle = ok ? "rgba(47,211,154,.18)" : "rgba(240,187,85,.12)";
-  for (const ring of [OUTER, INNER]) {
-    ctx.beginPath();
-    ring.forEach((i, k) => (k ? ctx.lineTo(lm[i].x * w, lm[i].y * h) : ctx.moveTo(lm[i].x * w, lm[i].y * h)));
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+// Draws only the mouth region of the video, zoomed in and mirrored, with the lip outline on top.
+let box = { x: 0, y: 0, w: 0, h: 0 };
+export function drawMouth(ctx: CanvasRenderingContext2D, video: HTMLVideoElement, lm: NormalizedLandmark[] | undefined, ok: boolean) {
+  const { width: cw, height: ch } = ctx.canvas;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (lm) {
+    const xs = OUTER.map((i) => lm[i].x * vw), ys = OUTER.map((i) => lm[i].y * vh);
+    const mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+    const mw = (Math.max(...xs) - Math.min(...xs)) * 2.3;
+    const target = { w: mw, h: (mw * ch) / cw, x: 0, y: 0 };
+    target.x = mx - target.w / 2; target.y = my - target.h / 2 + target.h * 0.04;
+    const k = box.w ? 0.25 : 1;
+    box = { x: box.x + (target.x - box.x) * k, y: box.y + (target.y - box.y) * k, w: box.w + (target.w - box.w) * k, h: box.h + (target.h - box.h) * k };
+  } else if (!box.w) { box = { x: vw * 0.25, y: vh * 0.45, w: vw * 0.5, h: vh * 0.375 }; }
+  ctx.save();
+  ctx.translate(cw, 0); ctx.scale(-1, 1);
+  ctx.drawImage(video, box.x, box.y, box.w, box.h, 0, 0, cw, ch);
+  if (lm) {
+    const px = (i: number) => ((lm[i].x * vw - box.x) / box.w) * cw, py = (i: number) => ((lm[i].y * vh - box.y) / box.h) * ch;
+    ctx.lineWidth = Math.max(3, cw / 130);
+    ctx.strokeStyle = ok ? "#3ee0a1" : "#ffc83d";
+    ctx.shadowColor = ok ? "#3ee0a1" : "#ffc83d"; ctx.shadowBlur = 14;
+    for (const ring of [OUTER, INNER]) {
+      ctx.beginPath();
+      ring.forEach((i, j) => (j ? ctx.lineTo(px(i), py(i)) : ctx.moveTo(px(i), py(i))));
+      ctx.closePath(); ctx.stroke();
+    }
   }
-  // jaw / chin guide dots
-  ctx.fillStyle = ok ? "#2fd39a" : "#f0bb55";
-  for (const i of [152, 13, 14]) { ctx.beginPath(); ctx.arc(lm[i].x * w, lm[i].y * h, ctx.lineWidth * 1.6, 0, 7); ctx.fill(); }
+  ctx.restore();
 }
+export function resetMouthBox() { box = { x: 0, y: 0, w: 0, h: 0 }; }

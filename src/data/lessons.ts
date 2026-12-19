@@ -1,13 +1,13 @@
 import AYAT from "./ayat.json";
 
 export type L = { en: string; ar: string };
-export type Feature = "jawOpen" | "pucker" | "spread" | "lipGap" | "rollLower";
+export type Feature = "jawOpen" | "pucker" | "spread" | "lipGap" | "rollLower" | "tuck";
 export type Cond = { f: Feature; min?: number; max?: number; hint: L };
 export type Shape = "open" | "round" | "spread" | "close" | "fa" | "ishmam";
 
 type Base = { id: string; unit: string; title: L; how: L; icon: string };
 export type MirrorLevel = Base & {
-  kind: "mirror"; shape: Shape; letter: string; conds: Cond[]; holdMs: number; silent?: boolean; ayah?: string; say?: string;
+  kind: "mirror"; shape: Shape; letter: string; conds: Cond[]; holdMs: number; silent?: boolean; hiss?: boolean; ayah?: string; say?: string;
 };
 export type Rule = "madd" | "ghunnah" | "qalqalah" | "waqf";
 export type ReciteLevel = Base & {
@@ -31,12 +31,12 @@ const H = {
   bite: { en: "Rest your lower lip under your upper teeth", ar: "ضع باطن الشفة السفلى تحت الأسنان العليا" },
 };
 
-export const UNITS: { id: string; title: L; desc: L }[] = [
-  { id: "shapes", title: { en: "Mouth shapes", ar: "أشكال الفم" }, desc: { en: "Train your mouth with the camera", ar: "درّب فمك بالكاميرا" } },
-  { id: "madd", title: { en: "Madd: stretching", ar: "المدّ" }, desc: { en: "Hold vowels for the right number of counts", ar: "مدّ الحروف بعدد الحركات الصحيح" } },
-  { id: "nasal", title: { en: "Ghunnah & Qalqalah", ar: "الغنّة والقلقلة" }, desc: { en: "Nasal hum and the echo bounce", ar: "صوت الأنف وارتداد الصوت" } },
-  { id: "waqf", title: { en: "Waqf: stopping", ar: "الوقف" }, desc: { en: "Stop in the right places", ar: "قف في المواضع الصحيحة" } },
-  { id: "ishmam", title: { en: "Boss: Ishmam", ar: "التحدي: الإشمام" }, desc: { en: "The silent lip rounding in Surah Yusuf", ar: "ضمّ الشفتين بلا صوت في سورة يوسف" } },
+export const UNITS: { id: string; title: L; desc: L; color: string; lip: string; glyph: string }[] = [
+  { id: "shapes", title: { en: "Mouth shapes", ar: "أشكال الفم" }, desc: { en: "Train your lips with the camera", ar: "درّب شفتيك بالكاميرا" }, color: "#ff4fa0", lip: "#a3175a", glyph: "و" },
+  { id: "madd", title: { en: "Madd: stretching", ar: "المدّ" }, desc: { en: "Hold vowels for the right number of counts", ar: "مدّ الحروف بعدد الحركات الصحيح" }, color: "#ff8a3d", lip: "#a84a0c", glyph: "آ" },
+  { id: "nasal", title: { en: "Ghunnah & Qalqalah", ar: "الغنّة والقلقلة" }, desc: { en: "Nasal hum and the echo bounce", ar: "صوت الأنف وارتداد الصوت" }, color: "#14b89a", lip: "#08685a", glyph: "نّ" },
+  { id: "waqf", title: { en: "Waqf: stopping", ar: "الوقف" }, desc: { en: "Stop in the right places", ar: "قف في المواضع الصحيحة" }, color: "#2f9cf4", lip: "#1456a3", glyph: "ۘ" },
+  { id: "ishmam", title: { en: "Boss: Ishmam", ar: "التحدي: الإشمام" }, desc: { en: "The silent lip rounding in Surah Yusuf", ar: "ضمّ الشفتين بلا صوت في سورة يوسف" }, color: "#f5a524", lip: "#9a5a00", glyph: "۫" },
 ];
 
 export const LEVELS: Level[] = [
@@ -56,10 +56,10 @@ export const LEVELS: Level[] = [
     title: { en: "Meem & Ba: close", ar: "الميم والباء: الإطباق" },
     how: { en: "Hum \"mmm\". Both lips press fully together.", ar: "اهمس «مممم». تنطبق الشفتان تمامًا." },
     conds: [{ f: "lipGap", max: 0.035, hint: H.close }, { f: "jawOpen", max: 0.2, hint: H.lessJaw }] },
-  { id: "fa", unit: "shapes", kind: "mirror", shape: "fa", letter: "ف", icon: "ف", holdMs: 1200,
+  { id: "fa", unit: "shapes", kind: "mirror", shape: "fa", letter: "ف", icon: "ف", holdMs: 700, hiss: true,
     title: { en: "Fa: lip to teeth", ar: "الفاء: الشفة والأسنان" },
-    how: { en: "Say \"fff\". Rest the inside of your lower lip on the edges of your upper teeth.", ar: "انطق «ففف». ضع باطن الشفة السفلى على أطراف الثنايا العليا." },
-    conds: [{ f: "rollLower", min: 0.18, hint: H.bite }, { f: "jawOpen", max: 0.25, hint: H.lessJaw }] },
+    how: { en: "Rest the inside of your lower lip on your top teeth, then blow air: \"fffff\". The camera checks your lip and the mic listens for the hiss.", ar: "ضع باطن الشفة السفلى على أطراف الثنايا العليا ثم انفخ الهواء «ففففف». الكاميرا تتحقق من الشفة والمايك يسمع الهمس." },
+    conds: [{ f: "tuck", min: 0.2, hint: H.bite }, { f: "jawOpen", max: 0.28, hint: H.lessJaw }, { f: "pucker", max: 0.5, hint: H.noRound }] },
 
   { id: "madd-tabii", unit: "madd", kind: "recite", rule: "madd", ayat: ["1:4"], focus: "مَـٰلِكِ", target: [2], icon: "٢",
     title: { en: "Natural madd: 2 counts", ar: "المدّ الطبيعي: حركتان" },

@@ -34,6 +34,7 @@ export type Metrics = {
   pauses: number; pauseList: number[];
   qalqalah: { detected: boolean; strength: number; burstMs: number };
   envelope: number[]; threshold: number;
+  endSec: number; endCounts: number; durSec: number; longestPauseMs: number; innerCounts: number; firstCounts: number;
 };
 
 function longestRun(mask: boolean[], gap = 2): [number, number] {
@@ -92,6 +93,13 @@ export function analyse(frames: Frame[], noise: number, unitSec: number): Metric
     qal = { detected: m < 0.6 * Math.min(burstPeak, before) && burstPeak > thr * 1.4 && burstMs >= 40 && burstMs <= 260, strength, burstMs };
   }
 
+  // the held vowel at the very end (madd ʿāriḍ at a stop): the stable run that ends near the last voiced frame
+  let endRun: [number, number] = [0, 0];
+  if (last > 0) { let j = last; while (j > first && !stable[j] && last - j < 8) j--; let i = j; let miss = 0; while (i > first && (stable[i - 1] || (miss < 2 && raw[i - 1]))) { if (!stable[i - 1]) miss++; else miss = 0; i--; } endRun = [i, j + 1]; }
+  const inner = stable.map((x, i) => x && i < endRun[0] - 3);
+  const iR = longestRun(inner);
+  const cut = first + Math.floor((last - first) * 0.35);
+  const fR = longestRun(stable.map((x, i) => x && i >= first && i <= cut));
   const step = Math.max(1, Math.ceil(n / 120));
   const envelope: number[] = [];
   for (let i = 0; i < n; i += step) envelope.push(Math.max(...frames.slice(i, i + step).map((f) => f.rms)));
@@ -101,6 +109,10 @@ export function analyse(frames: Frame[], noise: number, unitSec: number): Metric
     sustainSec: sec(sR), sustainCounts: sec(sR) / unitSec, sustainRange: [sR[0] / step, sR[1] / step],
     nasalSec: sec(nR), nasalCounts: sec(nR) / unitSec, nasalRange: [nR[0] / step, nR[1] / step],
     pauses: pauseList.length, pauseList, qalqalah: qal, envelope, threshold: thr,
+    endSec: sec(endRun), endCounts: sec(endRun) / unitSec,
+    durSec: first >= 0 ? ((last - first + 1) * FRAME_MS) / 1000 : 0,
+    longestPauseMs: pauseList.length ? Math.max(...pauseList) : 0,
+    innerCounts: sec(iR) / unitSec, firstCounts: sec(fR) / unitSec,
   };
 }
 
@@ -141,4 +153,27 @@ export function speech(): { start(): void; stop(): Promise<string> } | null {
     start: () => { try { r.start(); } catch {} },
     stop: () => new Promise((res) => { try { r.stop(); } catch {} setTimeout(() => res(text), 700); }),
   };
+}
+
+// Records one utterance: calibrates noise, waits for speech, stops after `silenceMs` of quiet (or maxMs).
+export async function recordUtterance(opts: { onLevel?: (rms: number, speaking: boolean) => void; silenceMs?: number; maxMs?: number; signal?: { stop: boolean } } = {}) {
+  const mic = await openMic();
+  const frames: Frame[] = []; let noise = 0, nN = 0, started = false, quietFor = 0;
+  const silenceMs = opts.silenceMs ?? 1300, maxMs = opts.maxMs ?? 25000;
+  return new Promise<{ frames: Frame[]; noise: number }>((resolve) => {
+    const t0 = performance.now();
+    const iv = setInterval(() => {
+      const f = mic.sample(), el = performance.now() - t0;
+      if (el < 600) { noise += f.rms; nN++; opts.onLevel?.(f.rms, false); return; }
+      const thr = Math.max((noise / Math.max(nN, 1)) * 2.5, 0.01);
+      const loud = f.rms > thr;
+      if (loud) { started = true; quietFor = 0; } else if (started) quietFor += FRAME_MS;
+      if (started) frames.push(f);
+      opts.onLevel?.(f.rms, started);
+      if ((started && quietFor >= silenceMs) || el > maxMs || opts.signal?.stop) {
+        clearInterval(iv); mic.close();
+        resolve({ frames: frames.slice(0, Math.max(1, frames.length - Math.floor(quietFor / FRAME_MS) + 3)), noise: noise / Math.max(nN, 1) });
+      }
+    }, FRAME_MS);
+  });
 }
