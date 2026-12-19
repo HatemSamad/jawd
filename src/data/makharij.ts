@@ -67,7 +67,7 @@ export const MAKHARIJ: Makhraj[] = [
   { id: 14, area: "lisan", letters: "ظ ذ ث", x: 80, y: 218,
     name: { en: "Tip to upper teeth edges", ar: "طرف اللسان وأطراف الثنايا العليا" },
     desc: { en: "Tip of the tongue touches the edges of the upper front teeth; the tongue shows slightly.", ar: "طرف اللسان مع أطراف الثنايا العليا." } },
-  { id: 15, area: "shafatan", letters: "ف", x: 66, y: 232, practice: "fa",
+  { id: 15, area: "shafatan", letters: "ف", x: 66, y: 232,
     name: { en: "Lower lip and upper teeth", ar: "باطن الشفة السفلى وأطراف الثنايا العليا" },
     desc: { en: "Inside of the lower lip touches the edges of the upper front teeth.", ar: "باطن الشفة السفلى مع أطراف الثنايا العليا." } },
   { id: 16, area: "shafatan", letters: "و ب م", x: 52, y: 222, practice: "close",

@@ -16,3 +16,13 @@
 - [x] 7. `/api/feedback` with Nebius Token Factory + rule-based fallback
 - [x] 8. Path home page, XP, streak, stars; EN/AR toggle
 - [ ] 9. Deploy to Vercel, README with sponsor usage, demo video
+
+- [ ] 10. Redesign the Makharij map (`src/components/MakharijMap.tsx`), built with Kiro
+  - Remove the pointer-move 3D tilt completely. Nothing moves on hover except a subtle highlight of the hovered dot.
+  - Layout: the diagram is big and spread out (full width on mobile, ~60% on desktop), the info panel beside it (below on mobile).
+  - Night-galaxy theme: the page background is dark purple (#14053f). Use white/lilac (#c9b8ff) outlines, the area colours from `AREAS`, gold (#ffc83d) for the selected point. Cards: `glass` class. Buttons: `btn btn-sun` / `btn btn-glass`.
+  - Area chips across the top (Jawf, Halq, Lisan, Shafatan, Khayshum + "All"). Choosing an area ZOOMS the SVG into that region (animate the SVG `viewBox` smoothly over ~400 ms with requestAnimationFrame, respecting prefers-reduced-motion), dims other areas, and lists that area's makharij as cards.
+  - Selecting a point zooms closer onto it, shows a gold pulsing ring, and the panel shows: the letters VERY big (font-family `var(--font-quran)`), each letter as its own tappable tile; the name (en/ar via `useLang()`); the description; and the area name.
+  - Zoom regions (viewBox x y w h on the 400x400 diagram): all `0 0 400 400`; shafatan `20 170 110 110`; lisan `50 150 230 130`; halq `220 220 120 140`; jawf `100 170 160 130`; khayshum `80 90 160 110`. A selected point: a 120x120 box centred on it.
+  - Add a "Reset view" button. Keyboard: dots are buttons with aria-labels; Escape resets.
+  - Keep using `MAKHARIJ`, `AREAS` from `src/data/makharij.ts` and `useLang()` from `@/lib/i18n`. Only edit `src/components/MakharijMap.tsx`. Do not run npm install or edit other files.

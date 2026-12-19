@@ -56,11 +56,6 @@ export const LEVELS: Level[] = [
     title: { en: "Meem & Ba: close", ar: "الميم والباء: الإطباق" },
     how: { en: "Hum \"mmm\". Both lips press fully together.", ar: "اهمس «مممم». تنطبق الشفتان تمامًا." },
     conds: [{ f: "lipGap", max: 0.035, hint: H.close }, { f: "jawOpen", max: 0.2, hint: H.lessJaw }] },
-  { id: "fa", unit: "shapes", kind: "mirror", shape: "fa", letter: "ف", icon: "ف", holdMs: 700, hiss: true,
-    title: { en: "Fa: lip to teeth", ar: "الفاء: الشفة والأسنان" },
-    how: { en: "Rest the inside of your lower lip on your top teeth, then blow air: \"fffff\". The camera checks your lip and the mic listens for the hiss.", ar: "ضع باطن الشفة السفلى على أطراف الثنايا العليا ثم انفخ الهواء «ففففف». الكاميرا تتحقق من الشفة والمايك يسمع الهمس." },
-    conds: [{ f: "tuck", min: 0.2, hint: H.bite }, { f: "jawOpen", max: 0.28, hint: H.lessJaw }, { f: "pucker", max: 0.5, hint: H.noRound }] },
-
   { id: "madd-tabii", unit: "madd", kind: "recite", rule: "madd", ayat: ["1:4"], focus: "مَـٰلِكِ", target: [2], icon: "٢",
     title: { en: "Natural madd: 2 counts", ar: "المدّ الطبيعي: حركتان" },
     how: { en: "Recite \"Maaliki\". Hold the \"aa\" for exactly 2 counts, no more, no less.", ar: "اقرأ «مَـٰلِكِ» وامدد الألف حركتين فقط." } },
