@@ -7,6 +7,7 @@ import { analyse, FRAME_MS, openMic, score, speech, wordDiff, type Frame, type M
 import { useLang } from "@/lib/i18n";
 import { award } from "@/lib/progress";
 import Stars from "@/components/Stars";
+import Confetti, { StatRows } from "@/components/Confetti";
 
 const TEMPO = { slow: 0.6, medium: 0.45, fast: 0.33 } as const;
 type Tempo = keyof typeof TEMPO;
@@ -22,6 +23,8 @@ export default function RecitePage() {
   const [stars, setStars] = useState(0);
   const [missed, setMissed] = useState<string[] | null>(null);
   const [srOk, setSrOk] = useState(true);
+  const [live, setLive] = useState<number[]>([]);
+  const [dur, setDur] = useState(0);
   const [coach, setCoach] = useState<{ text: string; ai: boolean } | null>(null);
   const stopRef = useRef<() => void>(() => {});
   useEffect(() => () => stopRef.current(), []);
@@ -33,7 +36,7 @@ export default function RecitePage() {
   const unit = TEMPO[tempo];
 
   async function record() {
-    setM(null); setCoach(null); setMissed(null); setStars(0);
+    setM(null); setCoach(null); setLive([]); setMissed(null); setStars(0);
     try {
       const mic = await openMic();
       const sr = speech(); setSrOk(!!sr);
@@ -46,6 +49,7 @@ export default function RecitePage() {
         if (el < 800) { noise += f.rms; nN++; return; }
         if (!started) { started = true; setPhase("rec"); sr?.start(); }
         frames.push(f);
+        setLive((p) => [...p.slice(-39), f.rms]);
         setBeat(Math.floor((el - 800) / (unit * 1000)));
         if (frames.length * FRAME_MS > 25000) finish();
       }, FRAME_MS);
@@ -57,7 +61,7 @@ export default function RecitePage() {
         const metrics = analyse(frames, noise / Math.max(nN, 1), unit);
         const s = score(l!, metrics);
         const diff = sr && heard ? wordDiff(l!.ayat.map(ayah).join(" "), heard) : null;
-        setM(metrics); setStars(s); setMissed(diff ? diff.missed : null);
+        setM(metrics); setStars(s); setDur((frames.length * FRAME_MS) / 1000); setMissed(diff ? diff.missed : null);
         if (s > 0) award(l!.id, s);
         setPhase("done");
         const measured = l!.rule === "madd" ? { longestStretchCounts: +metrics.sustainCounts.toFixed(1), seconds: +metrics.sustainSec.toFixed(2) }
@@ -110,10 +114,19 @@ export default function RecitePage() {
           </div>
         )}
         {phase === "idle" || phase === "done" || phase === "error" ? (
-          <button onClick={record} className="btn btn-primary text-lg">🎙 {phase === "done" ? t("tryAgain") : t("record")}</button>
+          <div className="flex flex-col items-center gap-2">
+            <button onClick={record} aria-label={t("record")} className="grid h-20 w-20 place-items-center rounded-full bg-rose text-3xl text-white shadow-[0_0_0_8px_color-mix(in_srgb,var(--color-rose)_18%,transparent)] transition hover:scale-105">🎙</button>
+            <span className="text-sm font-semibold">{phase === "done" ? t("tryAgain") : t("record")}</span>
+          </div>
         ) : phase === "quiet" ? <p className="font-semibold text-muted">{t("quiet")}</p>
           : phase === "rec" ? (
-            <div><p className="mb-3 text-lg font-semibold text-rose">● {t("recite")}</p><button onClick={stop} className="btn btn-ghost">■ {t("stop")}</button></div>
+            <div className="flex flex-col items-center">
+              <p className="mb-2 text-lg font-semibold text-rose">● {t("recite")}</p>
+              <div className="mb-4 flex h-16 items-center gap-[3px]" aria-hidden>
+                {Array.from({ length: 40 }).map((_, i) => { const v = live[i - (40 - live.length)] ?? 0; return <span key={i} className="w-1.5 rounded-full bg-jade transition-[height] duration-75" style={{ height: `${Math.max(4, Math.min(64, v * 900))}px`, opacity: v ? 1 : 0.25 }} />; })}
+              </div>
+              <button onClick={stop} aria-label={t("stop")} className="grid h-20 w-20 place-items-center rounded-full border-4 border-rose bg-card"><span className="h-7 w-7 rounded-md bg-rose" /></button>
+            </div>
           ) : <p className="text-muted">{t("analysing")}</p>}
         {phase === "error" && <p className="mt-3 text-rose">{lang === "ar" ? "تعذّر تشغيل المايك." : "Couldn't access the microphone."}</p>}
         <p className="mt-3 text-xs text-muted">{t("privacy")}</p>
@@ -121,8 +134,15 @@ export default function RecitePage() {
 
       {m && phase === "done" && (
         <div className="mt-4 grid gap-4">
-          <div className="card p-5 text-center pop">
+          <div className="card relative overflow-hidden p-5 text-center pop">
+            {stars === 3 && <Confetti />}
             <Stars n={stars} big />
+            {stars > 0 && <p className="mt-2 text-2xl font-bold">{stars === 3 ? t("great") : stars === 2 ? (lang === "ar" ? "جيد جدًا!" : "Nice work!") : (lang === "ar" ? "بداية جيدة، حاول مرة أخرى" : "Good start, try again")}</p>}
+            {stars > 0 && <StatRows rows={[
+              { icon: "⭐", label: t("xp"), value: `+${stars * 10 + 5}` },
+              { icon: "🎯", label: lang === "ar" ? "النتيجة" : "Result", value } ,
+              { icon: "⏱", label: lang === "ar" ? "المدة" : "Time", value: `${dur.toFixed(1)}s` },
+            ]} />}
             {stars === 0 && <p className="mt-2 text-muted">{lang === "ar" ? "لم نسمعك جيدًا. اقترب من المايك." : "We couldn't hear you. Move closer to the mic."}</p>}
             {next && stars > 0 && <Link className="btn btn-primary mt-4" href={`/${next.kind}/${next.id}`}>{t("next")} →</Link>}
           </div>

@@ -8,6 +8,7 @@ import { openMic } from "@/lib/audio";
 import { useLang } from "@/lib/i18n";
 import { award } from "@/lib/progress";
 import Stars from "@/components/Stars";
+import Confetti, { StatRows } from "@/components/Confetti";
 import MouthShape from "@/components/MouthShape";
 
 const LABEL: Record<Feature, { en: string; ar: string }> = {
@@ -30,6 +31,7 @@ export default function MirrorPage() {
   const [hold, setHold] = useState(0);
   const [silent, setSilent] = useState<boolean | null>(null);
   const [stars, setStars] = useState(0);
+  const [secs, setSecs] = useState(0);
   const stopRef = useRef<() => void>(() => {});
 
   useEffect(() => () => stopRef.current(), []);
@@ -79,7 +81,7 @@ export default function MirrorPage() {
           if (held >= l!.holdMs) {
             const secs = (now - t0) / 1000;
             const s = secs <= 6 ? 3 : secs <= 12 ? 2 : 1;
-            setStars(s); award(l!.id, s); setState("done"); stop(); return;
+            setStars(s); setSecs(secs); award(l!.id, s); setState("done"); stop(); return;
           }
         } else { ctx.clearRect(0, 0, c.width, c.height); setHint(lang === "ar" ? "اجعل وجهك داخل الإطار" : "Bring your face into the frame"); }
         raf = requestAnimationFrame(loop);
@@ -118,9 +120,11 @@ export default function MirrorPage() {
           <div className="absolute inset-0 grid place-items-center bg-ink/70 p-6 text-center text-white">
             {state === "loading" ? <p>{t("loadingModel")}</p>
               : state === "done" ? (
-                <div className="pop">
+                <div className="pop w-full max-w-xs">
+                  {stars === 3 && <Confetti />}
                   <Stars n={stars} big />
                   <p className="mt-2 text-2xl font-bold">{t("great")}</p>
+                  <StatRows rows={[{ icon: "⭐", label: t("xp"), value: `+${stars * 10 + 5}` }, { icon: "⏱", label: lang === "ar" ? "المدة" : "Time", value: `${secs.toFixed(1)}s` }]} />
                   <div className="mt-4 flex flex-wrap justify-center gap-2">
                     <button className="btn btn-ghost text-ink" onClick={start}>{t("tryAgain")}</button>
                     {next && <Link className="btn btn-primary" href={`/${next.kind}/${next.id}`}>{t("next")} →</Link>}
