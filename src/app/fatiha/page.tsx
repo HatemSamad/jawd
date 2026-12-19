@@ -127,25 +127,40 @@ export default function Fatiha() {
     // so only lengths that are CLEARLY wrong are marked. Madd ʿāriḍ at the stop may be 2, 4 or 6: any of them is right.
     const c = m.endCounts, near = [2, 4, 6].reduce((x, y) => (Math.abs(y - c) < Math.abs(x - c) ? y : x));
     const measured = c > 0;
-    const endOk = !measured || (c >= 0.9 && c <= 9); // 2, 4 and 6 are all right; only "not stretched at all" or far past 6 is wrong
+    const endOk = !measured || (c >= 1.1 && c <= 7.8); // 2, 4 and 6 are all right; past ~7.8 counts (with ±1 count of mic noise) is clearly over 6
+    const endSoft = measured && endOk && c > 6.8;
     checks.push({ ok: endOk, warn: !endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop",
       detail: !measured ? (ar ? "لم أقِس المدّ هنا بوضوح" : "Couldn't measure this one clearly")
-        : c < 0.9 ? (ar ? `لم تمدّ قبل الوقف (≈ ${c.toFixed(1)}). امدد ٢ أو ٤ أو ٦ حركات.` : `Not stretched before the stop (≈ ${c.toFixed(1)}). Hold it 2, 4 or 6 counts.`)
-        : c > 9 ? (ar ? `طويل جدًا (≈ ${c.toFixed(1)}). أقصاه ٦ حركات.` : `Much too long (≈ ${c.toFixed(1)}). The most is 6 counts.`)
-        : (ar ? `≈ ${near} حركات ✓` : `≈ ${near} counts ✓`) });
+        : c < 1.1 ? (ar ? `لم تمدّ قبل الوقف (≈ ${c.toFixed(1)}). امدد ٢ أو ٤ أو ٦ حركات.` : `Not stretched before the stop (≈ ${c.toFixed(1)}). Hold it 2, 4 or 6 counts.`)
+        : c > 7.8 ? (ar ? `طويل جدًا (≈ ${c.toFixed(1)}). أقصاه ٦ حركات.` : `Much too long (≈ ${c.toFixed(1)}). The most is 6 counts.`)
+        : endSoft ? (ar ? `≈ ${c.toFixed(1)}: طويل قليلًا. أقصاه ٦ حركات.` : `≈ ${c.toFixed(1)}: a little long. 6 counts is the most.`) : (ar ? `≈ ${near} حركات ✓` : `≈ ${near} counts ✓`) });
+    if (endSoft) checks[checks.length - 1].warn = true;
     const lastI = idx[idx.length - 1];
     if (!endOk && !marks[lastI]) marks[lastI] = { kind: "madd", text: (ar ? "المدّ العارض عند الوقف: " : "Madd at the stop: ") + checks[checks.length - 1].detail };
     const sp = SPECIAL[a];
     if (sp?.kind === "lazim") {
-      const v = m.innerCounts, clearlyShort = v > 0 && v < 2.5; // a mic reading of a 6-count hold can come out near 4: only an unstretched one is marked
+      const v = m.innerCounts, clearlyShort = v > 0 && v < 3.2; // a mic reading of a 6-count hold can come out near 4.5: only a clearly short one is marked
       if (clearlyShort) { const wi = idx.find((i) => WORDS[i].madd?.[0] === 6) ?? lastI; marks[wi] = { kind: "madd", text: ar ? `المدّ اللازم في ٱلضَّآلِّينَ ست حركات، ومددته ≈ ${v.toFixed(1)} فقط. امدد الألف قبل اللام المشددة طويلًا.` : `The necessary madd in ٱلضَّآلِّينَ is 6 counts; you held about ${v.toFixed(1)}. Stretch the aa before the doubled lam much longer.` }; }
-      checks.push({ ok: !clearlyShort, warn: false, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)",
+      checks.push({ ok: !clearlyShort, warn: v >= 3.2 && v < 4.5, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)",
         detail: v === 0 ? (ar ? "لم أقِسه بوضوح" : "Couldn't measure it clearly") : clearlyShort ? (ar ? `≈ ${v.toFixed(1)} فقط. يجب ست حركات.` : `Only ≈ ${v.toFixed(1)} counts. It must be 6.`) : v < 5 ? (ar ? `≈ ${v.toFixed(1)}، جيد. اجعله ستًّا كاملة.` : `≈ ${v.toFixed(1)}, good. Aim for a full 6.`) : `≈ ${v.toFixed(1)} ✓` });
     }
     if (sp?.kind === "tabii") {
-      const v = m.firstCounts, tooLong = v > 6.5;
-      if (tooLong && false) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${v.toFixed(1)}.` : `The natural madd in مَٰلِكِ is just 2 counts; yours was about ${v.toFixed(1)}.` };
-      checks.push({ ok: !tooLong, warn: tooLong, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: tooLong ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "حركتان ✓" : "2 counts ✓") });
+      const v = m.firstCounts, tooLong = v >= 4.2, soft = !tooLong && v >= 3.4;
+      if (tooLong) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${v.toFixed(1)}.` : `The natural madd in مَٰلِكِ is just 2 counts; yours was about ${v.toFixed(1)}.` };
+      checks.push({ ok: !tooLong, warn: tooLong || soft, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: tooLong ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : soft ? (ar ? `≈ ${v.toFixed(1)}: قصّره قليلًا، حركتان فقط.` : `≈ ${v.toFixed(1)}: a touch long, keep it to 2.`) : (ar ? "حركتان ✓" : "2 counts ✓") });
+    }
+    // Every other madd inside an ayah of Al-Fatiha is a natural madd (2 counts). A held vowel mid-ayah of 4.5+ counts
+    // is a real over-stretch: name the nearest madd word by its position in the ayah.
+    if (!sp && !joined && md.innerFrac >= 0 && m.innerCounts >= 3.6) {
+      const v = m.innerCounts, cum: number[] = []; let acc = 0;
+      syl.forEach((x) => { cum.push((acc + x / 2) / total); acc += x; });
+      const cands = idx.map((i, k) => ({ i, k })).filter(({ i }) => WORDS[i].madd?.length === 1 && WORDS[i].madd![0] === 2 && !WORDS[i].last);
+      const pick = cands.sort((x, y) => Math.abs(cum[x.k] - md.innerFrac) - Math.abs(cum[y.k] - md.innerFrac))[0];
+      if (pick) {
+        const clear = v >= 4.5, w = WORDS[pick.i].plain;
+        if (clear && !marks[pick.i]) marks[pick.i] = { kind: "madd", text: ar ? `المدّ الطبيعي في «${w}» حركتان فقط، ومددته ≈ ${v.toFixed(1)}.` : `The natural madd in «${w}» is 2 counts; you held about ${v.toFixed(1)}.` };
+        checks.push({ ok: !clear, warn: true, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: clear ? (ar ? `«${w}»: ≈ ${v.toFixed(1)}، أطول من اللازم.` : `«${w}»: ≈ ${v.toFixed(1)} counts, too long (2).`) : (ar ? `«${w}»: ≈ ${v.toFixed(1)}، قصّره قليلًا.` : `«${w}»: ≈ ${v.toFixed(1)}, a touch long. Keep it to 2.`) });
+      }
     }
     const lipW = idx.filter((i) => i in lipsRef.current);
     if (lipW.length) { const good = lipW.filter((i) => lipsRef.current[i]).length; checks.push({ ok: good === lipW.length, warn: good < lipW.length, label: ar ? "الشفتان في م/ب" : "Lips on م / ب", detail: good === lipW.length ? (ar ? `أطبقت الشفتين في كل الكلمات (${good}/${lipW.length}) ✓` : `Lips closed fully in every word (${good}/${lipW.length}) ✓`) : (ar ? `لم تُطبق الشفتين في: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join("، ")}` : `Lips didn't fully close in: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join(" · ")}`) }); }

@@ -74,7 +74,8 @@ export function maddCounts(frames: Frame[], noise: number, shortSyl: number, lon
   const inner = others.reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
   const late = others.filter((x) => x.start >= first + (last - first) * 0.45).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null);
   const cut = first + Math.floor((last - first) * 0.4);
-  const firstRun = runs.filter((x) => x.start <= cut).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null); // unmerged: the short natural madd must not swallow the next syllable
+  // the first word's madd (مَٰلِكِ): a vowel that starts within ~0.6 s of the ayah's first sound
+  const firstRun = runs.filter((x) => x.start <= Math.min(cut, first + 30)).reduce<Run | null>((m, x) => (!m || x.sec > m.sec ? x : m), null); // unmerged: the short natural madd must not swallow the next syllable
   // the reciter's harakah: voiced time outside the long vowels, per short syllable
   const longSec = (endRun?.sec ?? 0) + (longVowels > 1 && inner ? inner.sec : 0);
   const here = (voicedSec - longSec) / Math.max(3, shortSyl - longVowels);
@@ -88,6 +89,8 @@ export function maddCounts(frames: Frame[], noise: number, shortSyl: number, lon
     /** longest held vowel in the second half of the ayah, before the stop (e.g. ٱلضَّآلِّينَ) */
     lateCounts: late ? late.sec / unit : 0,
     firstCounts: firstRun ? firstRun.sec / unit : 0,
+    /** where the longest inner hold sits in the ayah, 0..1 (to name the word) */
+    innerFrac: inner && last > first ? (inner.start - first) / (last - first) : -1,
   };
 }
 
