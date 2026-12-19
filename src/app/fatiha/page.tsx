@@ -223,15 +223,40 @@ export default function Fatiha() {
     const wordMs = (i: number) => syllables(WORDS[i].plain) * secPerSyl * 1000 + (WORDS[i].madd && !WORDS[i].last ? (Math.min(...WORDS[i].madd!) - 1) * unit * 1000 : 0);
     const ayahFrames: Frame[][] = AYAT.map(() => []);
     const ayahSegs: { f: Frame[]; t0: number; t1: number }[][] = AYAT.map(() => []);
-    const done: Record<number, Result> = {};
+    const done: Record<number, Result & { v?: Verdict[] }> = {};
     let noise = 0, nN = 0, seg: Frame[] = [], quiet = 0, voicedRun = 0, holdMs = 0, miss = 0, ema = 0, lastPitch = 0, cHold = 0;
     const t0 = performance.now();
 
+    const fromOf: Record<number, number> = {};
+    // Chrome often delivers the LAST word of an ayah after Jawd has already judged it (ٱلرَّحِيمِ, ٱلدِّينِ,
+    // ٱلضَّآلِّينَ). Whenever new words arrive, look again at the last judged ayat and clear any word that has now
+    // been heard after all.
+    const relook = () => {
+      const keys = Object.keys(done).map(Number); if (!keys.length) return;
+      const top = Math.max(...keys), heard = heardRes.flatMap((t) => heardWords(t ?? ""));
+      for (const a of keys.filter((k) => k >= top - 1)) {
+        const r = done[a]; if (!r?.v || r.v.every((x) => x === "ok")) continue; const v = r.v;
+        const { sim } = alignAyah(EXP[a], heard, fromOf[a] ?? 0);
+        let changed = false;
+        v.forEach((x, k) => {
+          if (x === "ok" || sim[k] < 0.6) return;
+          const i = IDX[a][k]; v[k] = "ok"; st[i] = "ok"; changed = true;
+          const mk = marksRef.current[i];
+          if (mk && (mk.kind === "skip" || mk.kind === "unclear")) { const nm = { ...marksRef.current }; delete nm[i]; marksRef.current = nm; delete r.marks[i]; }
+        });
+        if (!changed) continue;
+        const bad = v.filter((x) => x !== "ok").length;
+        if (!bad) { r.checks[0] = { ok: true, label: ar ? "الكلمات" : "Words", detail: ar ? "كل الكلمات صحيحة وواضحة" : "Every word clear and in order" }; r.score = Math.min(100, r.score + 15); }
+        st = [...st]; setStates(st); setMarks(marksRef.current); setResults({ ...done });
+        if (!bad && !Object.keys(r.marks).length) toast(true, `${ar ? `الآية ${a + 1}` : `Ayah ${a + 1}`}: ${ar ? "ممتاز! ما شاء الله" : "excellent, ma sha Allah!"}`);
+      }
+    };
     const commit = (a: number) => {
       pending = null;
       if (done[a] || !ayahFrames[a].length) return;
       const heard = heardRes.flatMap((t) => heardWords(t ?? ""));
-      const { sim, end } = alignAyah(EXP[a], heard, Math.max(0, cursor - 1));
+      fromOf[a] = Math.max(0, cursor - 1);
+      const { sim, end } = alignAyah(EXP[a], heard, fromOf[a]);
       if (sim.some((x) => x > 0)) cursor = Math.max(cursor, end);
       inputs[a] = { sim, joined: joinedAyah.has(a) };
       const r = evaluate(a, ayahFrames[a], noise / Math.max(nN, 1), sim, alts, secPerSyl, joinedAyah.has(a), units);
@@ -340,6 +365,7 @@ export default function Fatiha() {
         if (r.isFinal) for (let k = 1; k < r.length; k++) heardWords(r[k].transcript).forEach((w) => alts.add(w));
         move(gate(follower.hear(r[0].transcript, r.isFinal), r.isFinal));
       }
+      relook();
     };
     rec.onend = () => { resBase = heardRes.length; if (active && !useDG) try { rec.start(); } catch {} };
     rec.onerror = () => {};
@@ -362,7 +388,7 @@ export default function Fatiha() {
             if (!t) { if (msg?.is_final) base = heardRes.length; return; }
             const fin = !!msg.is_final;
             heardRes[base] = t; if (fin) base++;
-            move(gate(follower.hear(t, fin), fin));
+            move(gate(follower.hear(t, fin), fin)); relook();
           } catch {}
         };
         ws.onclose = () => { dgOpen = false; if (useDG && active) { useDG = false; resBase = heardRes.length; try { rec.start(); } catch {} } };
@@ -424,7 +450,7 @@ export default function Fatiha() {
       if (pending) {
         const last = IDX[pending.a][IDX[pending.a].length - 1];
         if (seg.length && quiet === 0 && voicedRun > 400) pending = null; // they carried on: a pause mid-ayah
-        else if (now >= pending.at && (p >= last - 2 || shown >= last)) commit(pending.a);
+        else if (now >= pending.at && (p >= last || (now >= pending.at + 2000 && (p >= last - 2 || shown >= last)))) commit(pending.a);
       }
     }, FRAME_MS);
 
