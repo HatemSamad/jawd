@@ -109,7 +109,7 @@ export default function Fatiha() {
     const m = analyse(frames, noise, UNIT);
     // madd lengths in the reciter's own counts (see lib/madd.ts)
     const shortSyl = IDX[a].reduce((x, i) => x + syllables(WORDS[i].plain), 0);
-    const md = maddCounts(frames, noise, shortSyl, IDX[a].filter((i) => WORDS[i].madd).length, units);
+    const md = maddCounts(frames, noise, shortSyl, IDX[a].filter((i) => WORDS[i].madd).length, units, savedUnit() ?? UNIT);
     m.endCounts = md.endCounts; m.innerCounts = SPECIAL[a]?.kind === "lazim" ? md.lateCounts : md.innerCounts; m.firstCounts = md.firstCounts;
     const idx = IDX[a];
     const syl = idx.map((i) => syllables(WORDS[i].plain)), total = syl.reduce((x, y) => x + y, 0);
@@ -123,16 +123,30 @@ export default function Fatiha() {
     checks.push(skipped.length ? { ok: false, label: ar ? "الكلمات" : "Words", detail: ar ? `تركتَ: ${names(skipped)}${unclear.length ? `، ولم تتضح: ${names(unclear)}` : ""}` : `You left out: ${names(skipped)}${unclear.length ? `. Not clear: ${names(unclear)}` : ""}` }
       : unclear.length ? { ok: false, warn: true, label: ar ? "الكلمات" : "Words", detail: ar ? `لم أسمع بوضوح: ${names(unclear)}. أعطِ كل حرف حقه.` : `I couldn't hear clearly: ${names(unclear)}. Pronounce every letter fully.` }
       : { ok: true, label: ar ? "الكلمات" : "Words", detail: ar ? "كل الكلمات صحيحة وواضحة" : "Every word clear and in order" });
+    // Madd checks are deliberately tolerant: a microphone measurement of a held vowel wobbles by about one count,
+    // so only lengths that are CLEARLY wrong are marked. Madd ʿāriḍ at the stop may be 2, 4 or 6: any of them is right.
     const c = m.endCounts, near = [2, 4, 6].reduce((x, y) => (Math.abs(y - c) < Math.abs(x - c) ? y : x));
-    const endOk = c >= 1.5 && Math.abs(c - near) <= (near === 6 ? 1.3 : 0.9);
-    checks.push({ ok: endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop", detail: c < 1.4 ? (ar ? `قصير (${c.toFixed(1)}). امدد قبل الوقف ٢ أو ٤ أو ٦ حركات.` : `Too short (${c.toFixed(1)} counts). Hold it 2, 4 or 6 before stopping.`) : endOk ? `${c.toFixed(1)} ≈ ${near} ✓` : (ar ? `${c.toFixed(1)}: بين الأطوال. اختر ٢ أو ٤ أو ٦.` : `${c.toFixed(1)} counts, in between. Choose 2, 4 or 6.`) });
+    const measured = c > 0;
+    const endOk = !measured || (c >= 1.2 && c <= 7.5);
+    checks.push({ ok: endOk, warn: !endOk, label: ar ? "المدّ العارض عند الوقف" : "Madd at the stop",
+      detail: !measured ? (ar ? "لم أقِس المدّ هنا بوضوح" : "Couldn't measure this one clearly")
+        : c < 1.2 ? (ar ? `لم تمدّ قبل الوقف (≈ ${c.toFixed(1)}). امدد ٢ أو ٤ أو ٦ حركات.` : `Not stretched before the stop (≈ ${c.toFixed(1)}). Hold it 2, 4 or 6 counts.`)
+        : c > 7.5 ? (ar ? `طويل جدًا (≈ ${c.toFixed(1)}). أقصاه ٦ حركات.` : `Much too long (≈ ${c.toFixed(1)}). The most is 6 counts.`)
+        : (ar ? `≈ ${near} حركات ✓` : `≈ ${near} counts ✓`) });
     const lastI = idx[idx.length - 1];
     if (!endOk && !marks[lastI]) marks[lastI] = { kind: "madd", text: (ar ? "المدّ العارض عند الوقف: " : "Madd at the stop: ") + checks[checks.length - 1].detail };
     const sp = SPECIAL[a];
-    if (sp?.kind === "lazim" && m.innerCounts < 5) { const wi = idx.find((i) => WORDS[i].madd?.[0] === 6) ?? lastI; marks[wi] = { kind: "madd", text: ar ? `المدّ اللازم في ٱلضَّآلِّينَ ست حركات، ومددته ${m.innerCounts.toFixed(1)} فقط. امدد الألف قبل اللام المشددة طويلًا.` : `The necessary madd in ٱلضَّآلِّينَ is 6 counts; you held ${m.innerCounts.toFixed(1)}. Stretch the «aa» before the doubled lam much longer.` }; }
-    if (sp?.kind === "tabii" && (m.firstCounts < 1.2 || m.firstCounts > 3.3)) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${m.firstCounts.toFixed(1)}.` : `The natural madd in مَٰلِكِ is exactly 2 counts; yours was ≈ ${m.firstCounts.toFixed(1)}.` };
-    if (sp?.kind === "lazim") { const v = m.innerCounts; checks.push({ ok: v >= 5, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)", detail: v >= 5 ? `${v.toFixed(1)} ✓` : (ar ? `${v.toFixed(1)} فقط في ٱلضَّآلِّينَ. يجب ست حركات.` : `Only ${v.toFixed(1)} counts in ٱلضَّآلِّينَ. It must be 6.`) }); }
-    if (sp?.kind === "tabii") { const v = m.firstCounts; const ok = v >= 1.2 && v <= 3.3; checks.push({ ok, warn: !ok, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: ok ? `≈ ${v.toFixed(1)} ✓` : v > 3.2 ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "قصير في مَٰلِكِ." : "Too short in مَٰلِكِ.") }); }
+    if (sp?.kind === "lazim") {
+      const v = m.innerCounts, clearlyShort = v > 0 && v < 3.5;
+      if (clearlyShort) { const wi = idx.find((i) => WORDS[i].madd?.[0] === 6) ?? lastI; marks[wi] = { kind: "madd", text: ar ? `المدّ اللازم في ٱلضَّآلِّينَ ست حركات، ومددته ≈ ${v.toFixed(1)} فقط. امدد الألف قبل اللام المشددة طويلًا.` : `The necessary madd in ٱلضَّآلِّينَ is 6 counts; you held about ${v.toFixed(1)}. Stretch the aa before the doubled lam much longer.` }; }
+      checks.push({ ok: !clearlyShort, warn: !clearlyShort && v > 0 && v < 5, label: ar ? "المدّ اللازم ٦" : "Necessary madd (6)",
+        detail: v === 0 ? (ar ? "لم أقِسه بوضوح" : "Couldn't measure it clearly") : clearlyShort ? (ar ? `≈ ${v.toFixed(1)} فقط. يجب ست حركات.` : `Only ≈ ${v.toFixed(1)} counts. It must be 6.`) : v < 5 ? (ar ? `≈ ${v.toFixed(1)}، جيد. اجعله ستًّا كاملة.` : `≈ ${v.toFixed(1)}, good. Aim for a full 6.`) : `≈ ${v.toFixed(1)} ✓` });
+    }
+    if (sp?.kind === "tabii") {
+      const v = m.firstCounts, tooLong = v > 4.2;
+      if (tooLong) marks[idx[0]] = { kind: "madd", text: ar ? `المدّ الطبيعي في مَٰلِكِ حركتان فقط، وكان ≈ ${v.toFixed(1)}.` : `The natural madd in مَٰلِكِ is just 2 counts; yours was about ${v.toFixed(1)}.` };
+      checks.push({ ok: !tooLong, warn: tooLong, label: ar ? "المدّ الطبيعي ٢" : "Natural madd (2)", detail: tooLong ? (ar ? `≈ ${v.toFixed(1)}: أطول من اللازم في مَٰلِكِ.` : `≈ ${v.toFixed(1)}: too long in مَٰلِكِ (2 counts).`) : (ar ? "حركتان ✓" : "2 counts ✓") });
+    }
     const lipW = idx.filter((i) => i in lipsRef.current);
     if (lipW.length) { const good = lipW.filter((i) => lipsRef.current[i]).length; checks.push({ ok: good === lipW.length, warn: good < lipW.length, label: ar ? "الشفتان في م/ب" : "Lips on م / ب", detail: good === lipW.length ? (ar ? `أطبقت الشفتين في كل الكلمات (${good}/${lipW.length}) ✓` : `Lips closed fully in every word (${good}/${lipW.length}) ✓`) : (ar ? `لم تُطبق الشفتين في: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join("، ")}` : `Lips didn't fully close in: ${lipW.filter((i) => !lipsRef.current[i]).map((i) => WORDS[i].plain).join(" · ")}`) }); }
     const minDur = syllables(idx.map((i) => WORDS[i].plain).join(" ")) * 0.16;
@@ -141,7 +155,7 @@ export default function Fatiha() {
     const wordScore = (v.filter((x) => x === "ok").length + 0.5 * unclear.length) / idx.length;
     const other = checks.slice(1).filter((x) => !x.tip);
     const score = Math.round(100 * (0.55 * wordScore + 0.45 * (other.filter((x) => x.ok).length / Math.max(other.length, 1))));
-    return { a, checks, score, arid: endOk ? near : 0, m, v, marks, unit: md.here };
+    return { a, checks, score, arid: measured && endOk ? c : 0, m, v, marks, unit: md.here };
   }
 
   async function start() {
@@ -338,9 +352,7 @@ export default function Fatiha() {
       if (!w?.madd) return;
       const t = w.madd;
       const wi = WORDS.indexOf(w);
-      if (t[0] === 6 && c < 5) toast(false, ar ? `«${w.plain}»: مددت ${c.toFixed(1)}، المطلوب ٦ حركات` : `«${w.plain}»: you held ${c.toFixed(1)}, it needs 6 counts`, wi);
-      else if (t[0] === 6) toast(true, ar ? `مدّ لازم ممتاز: ${c.toFixed(1)} حركات` : `Perfect necessary madd: ${c.toFixed(1)} counts`);
-      else if (t.length === 1 && t[0] === 2 && c > 3.4) toast(false, ar ? `«${w.plain}»: مدّ طبيعي، حركتان فقط` : `«${w.plain}»: natural madd is only 2 counts`, wi);
+      if (t[0] === 6 && c >= 5) toast(true, ar ? `مدّ لازم ممتاز: ${c.toFixed(1)} حركات` : `Perfect necessary madd: ${c.toFixed(1)} counts`);
     }
 
     // Precise second pass: decode the whole take, cut it into ayat from the word timeline + the real pauses
@@ -403,7 +415,8 @@ export default function Fatiha() {
     const stars = score >= 85 ? 3 : score >= 65 ? 2 : 1;
     award("fatiha", stars); setCelebrate({ stars, score });
     const arids = all.map((r) => r.arid).filter(Boolean);
-    const consistent = new Set(arids).size <= 1;
+    // consistent unless the stops clearly differ (e.g. 2 vs 6); 4 vs 4.8 is measurement noise
+    const consistent = arids.length < 2 || Math.max(...arids) / Math.min(...arids) <= 1.8;
     const perAyah = all.map((r) => ({ ayah: r.a + 1, score: r.score, issues: r.checks.filter((c) => !c.ok).map((c) => `${c.label}: ${c.detail}`) }));
     const fallback = ar ? `نتيجتك ${score}٪. ${consistent ? "مدودك عند الوقف متسقة، أحسنت." : "اجعل طول المد عند كل وقف واحدًا."}` : `You scored ${score}%. ${consistent ? "Your stopping madds were consistent, well done." : "Keep the madd at every stop the same length (all 2, all 4 or all 6)."} Work on the ayat marked in red.`;
     try {
