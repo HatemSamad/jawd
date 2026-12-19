@@ -55,7 +55,7 @@ export default function RecitePage() {
       onLevel: (r) => { setLv((p) => [...p.slice(-47), r]); setBeat(Math.floor((performance.now() - t0) / (unit * 1000))); } });
     setPhase("busy");
     const heard = sr ? await sr.stop() : "";
-    const metrics = analyse(frames, noise, unit);
+    const metrics = analyse(frames, noise, l!.rule === "ghunnah" ? savedUnit() ?? unit : unit);
     if (l!.rule === "madd") {
       // count in the learner's own harakah (pace of their short syllables, blended with what Jawd learned before)
       const text = l!.ayat.map(ayah).join(" ");

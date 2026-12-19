@@ -171,11 +171,13 @@ export default function MirrorPage() {
             } else {
               // Level 2: the whole word. Record the lips over the utterance, then judge WHERE the rounding happened.
               const speaking = !quiet;
-              if (speaking || at.voiced > 0) at.tl.push({ t: now, v: speaking, p: ps, gap: f.lipGap });
+              // open vowels (ta, naa) pull the mouth corners in too: only a near-closed jaw counts as ishmam rounding
+              const pr = f.jawOpen > 0.3 ? ps * 0.4 : f.jawOpen > 0.2 ? ps * 0.75 : ps;
+              if (speaking || at.voiced > 0) at.tl.push({ t: now, v: speaking, p: pr, gap: f.lipGap });
               if (speaking) { at.voiced += dt; at.quietAfter = 0; } else if (at.voiced > 0) at.quietAfter += dt;
               const thr = Math.max(0.15, myRound * 0.5);
-              ok = speaking && ps >= thr;
-              setHint({ text: at.voiced ? (ps >= thr ? (ar ? "◯ إشمام… ثم أرخِ" : "◯ ishmam… now release") : (ar ? "…" : "…")) : (ar ? "اقرأ «تَأْمَ۫نَّا» كاملة" : "Recite «تَأْمَ۫نَّا» in full") });
+              ok = speaking && pr >= thr;
+              setHint({ text: at.voiced ? (pr >= thr ? (ar ? "◯ إشمام… ثم أرخِ" : "◯ ishmam… now release") : (ar ? "…" : "…")) : (ar ? "اقرأ «تَأْمَ۫نَّا» كاملة" : "Recite «تَأْمَ۫نَّا» in full") });
               setHold((1 + Math.min(0.9, at.voiced / 1400)) / 2);
               if (at.voiced > 0 && at.quietAfter >= 600) {
                 const tl = at.tl, vs = tl.filter((x) => x.v);
